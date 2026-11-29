@@ -207,6 +207,14 @@ Other systems can use `npm start` with their own process supervisor.
 
 ## Development and checks
 
+For PRs, choose the relevant test files or browser scenarios and report the
+results. For example, a workflow change can use
+`node --test tests/workflow.test.mjs`. Use the build for UI changes and the
+publication check when its boundary changes.
+
+The commands below list the full check inventory. See [the CI policy](.github/CI_POLICY.md)
+for GitHub Actions execution, scheduling and requests for full CI.
+
 ```sh
 npm run build
 npm test
