@@ -245,15 +245,37 @@ export class BoardStore {
       // fresher project/global budget can resolve the number itself instead of
       // reusing a value that was resolved when its snapshot was taken.
       max_rounds_own: this.roundBudget(card.max_rounds),
-      rounds_remaining: Math.max(0, maxRounds - round),
+      // `round` counts the card's first standing as 1, so the rework round-trips
+      // already spent are `round - 1`. Reporting `maxRounds - round` would show
+      // one budget unit already gone before any rework happened, and HAL reads
+      // the same numbers, so both sides must count complete round-trips.
+      rounds_remaining: Math.max(0, maxRounds - (round - 1)),
     };
   }
+  /**
+   * Who may edit the definition. The owner key always may: it is the root of
+   * the board's trust, in both access modes. On a LAN board running flexible
+   * mode the definition is a label, not a gate — flexible refuses no move — so
+   * the shared LAN identity may keep stages, labels and the round budget
+   * truthful without the key. A strict board is the opposite case: its whole
+   * value is that the owner set the rules, so only the owner edits it, including
+   * the switch away from strict. That makes loosening one-way: agents may keep
+   * a flexible board in order or tighten it, never ungate a strict one.
+   */
+  mayEditWorkflow(actor, mode) {
+    if (actor.role === "human") return true;
+    return this.sharedEdit && mode === "flexible";
+  }
   updateWorkflow(actor, data) {
+    const current = this.workflow("");
     fail(
-      actor.role === "human",
+      this.mayEditWorkflow(actor, current.mode),
       "admin_required",
-      "Only the human board owner can change the workflow definition.",
+      !this.sharedEdit
+        ? "This board is in key mode, where only the human board owner can change the definition. Sign in with the owner key."
+        : "This board is in strict mode, so only its human owner can change the definition or switch modes. Ask the owner for the admin key.",
       403,
+      { mode: current.mode, access: this.sharedEdit ? "lan" : "key" },
     );
     exactKeys(data, [
       "expected_version",
@@ -270,7 +292,7 @@ export class BoardStore {
       "invalid_workflow",
       "mode applies to the whole board; send it without project to change it.",
     );
-    const base = this.workflow("");
+    const base = current;
     fail(
       Number.isSafeInteger(data.expected_version),
       "version_required",
@@ -489,11 +511,19 @@ export class BoardStore {
     // Only a move that actually spends a round of rework can trip the fuse; a
     // card left over budget by an earlier budget change still finishes its
     // ordinary moves instead of being halted for walking forward.
+    //
+    // One budget unit is a complete rework round-trip, and the card's first
+    // standing already occupies `round = 1`. The round-trips this move leaves
+    // behind is therefore `nextRound - 1`, so a budget of N still allows the
+    // first N returns for changes: only the (N+1)th is refused. Testing
+    // `nextRound > maxRounds` would refuse the Nth return and quietly grant one
+    // round-trip fewer than the board promises.
+    const roundTripsSpent = nextRound - 1;
     if (
       !flexible &&
       !leavingHalt &&
       target.counts_round &&
-      nextRound > maxRounds
+      roundTripsSpent > maxRounds
     ) {
       const halted = fuseTarget(workflow.stages);
       fail(
@@ -510,7 +540,7 @@ export class BoardStore {
           403,
           { stage: halted.key, human_gate: true },
         );
-      reason = `Round ${nextRound} exceeded max_rounds ${maxRounds}; the card was fused into ${halted.key}.`;
+      reason = `Rework round-trip ${roundTripsSpent} exceeded max_rounds ${maxRounds}; the card was fused into ${halted.key}.`;
       stage = halted;
       // The fuse reason is always recorded; an earlier blocker stays behind it.
       const prior = String(changes.blocker || card.blocker || "").trim();

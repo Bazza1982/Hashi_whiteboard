@@ -4,6 +4,9 @@
 import { fail } from "./contract.mjs";
 
 export const WORKFLOW_VERSION = 1;
+// One max_rounds unit is a complete rework round-trip: a card is sent back for
+// changes and comes to review again. Five of them is the default budget.
+export const DEFAULT_ROUNDS = 5;
 export const STAGE_KEY = /^[a-z][a-z0-9_]{0,39}$/;
 export const CATEGORIES = ["active", "halted", "terminal"];
 // strict   — the stage graph, the human gates and the round fuse are enforced.
@@ -110,7 +113,10 @@ export const DEFAULT_STAGES = [
     category: "terminal",
     status: "done",
     allowed_next: ["deployed", "completed"],
-    human_gate: true,
+    // Merging is not a deployment decision: an agent that merged its own
+    // reviewed PR may record it. Promotion to "deployed" keeps the human gate,
+    // so nothing reaches production without the owner saying so.
+    human_gate: false,
     counts_round: false,
     deprecated: false,
   },
@@ -164,7 +170,9 @@ export const DEFAULT_WORKFLOW = {
   version: WORKFLOW_VERSION,
   mode: "strict",
   initial: "initiated",
-  max_rounds: 3,
+  // Five complete rework round-trips: a card may be sent back for changes five
+  // times and still be picked up again; only the sixth return is refused.
+  max_rounds: DEFAULT_ROUNDS,
   stages: DEFAULT_STAGES,
   projects: {},
 };
@@ -344,7 +352,11 @@ export function validateWorkflow(
     "invalid_workflow",
     `initial stage "${initialKey}" must not be deprecated.`,
   );
-  const rounds = coerceRounds(max_rounds ?? input?.max_rounds ?? 3) ?? 3;
+  // A definition that names no budget inherits the default five round-trips,
+  // the same number DEFAULT_WORKFLOW carries.
+  const rounds =
+    coerceRounds(max_rounds ?? input?.max_rounds ?? DEFAULT_ROUNDS) ??
+    DEFAULT_ROUNDS;
   const projectInput = projects ?? input?.projects ?? {};
   fail(
     projectInput &&
@@ -506,9 +518,7 @@ export function stageCarryingStatus(
   // definition may have moved that stage onto another one, and matching by key
   // alone would land the caller on it and record the wrong status.
   const canonical = preferred
-    ? usable.find(
-        (stage) => stage.key === preferred && stage.status === status,
-      )
+    ? usable.find((stage) => stage.key === preferred && stage.status === status)
     : null;
   return canonical || usable.find((stage) => stage.status === status) || null;
 }

@@ -43,7 +43,7 @@ test("the workflow is data: stages can be added and relabelled without touching 
     "blocked",
   ])
     assert.ok(keys.includes(key), `default workflow is missing ${key}`);
-  assert.equal(initial.body.workflow.max_rounds, 3);
+  assert.equal(initial.body.workflow.max_rounds, 5);
   assert.equal(initial.body.workflow.scope, "global");
 
   // Add a custom stage and let "working" reach it, plus relabel "in_review".
@@ -83,7 +83,7 @@ test("the workflow is data: stages can be added and relabelled without touching 
   const card = created.body.card;
   assert.equal(card.stage, "initiated");
   assert.equal(card.round, 1);
-  assert.equal(card.max_rounds, 3);
+  assert.equal(card.max_rounds, 5);
   for (const stage of ["claimed", "working", "signed_off"]) {
     const moved = await patch(f, card.id, ADMIN, { stage });
     assert.equal(moved.status, 200, JSON.stringify(moved.body));
@@ -200,7 +200,20 @@ test("rework spends rounds and fuses into the halted stage once the budget runs 
   assert.equal(rework.status, 200, JSON.stringify(rework.body));
   assert.equal(rework.body.card.stage, "changes_requested");
   assert.equal(rework.body.card.round, 2);
-  assert.equal(rework.body.card.rounds_remaining, 0);
+  // One round-trip is spent, so one of the two is still available. Reporting
+  // `max_rounds - round` here would claim the budget was already gone.
+  assert.equal(rework.body.card.rounds_remaining, 1);
+
+  assert.equal((await patch(f, id, ADMIN, { stage: "in_review" })).status, 200);
+
+  // A budget of two buys two complete round-trips, so the second return still
+  // travels; only the third is refused.
+  const second = await patch(f, id, ADMIN, { stage: "changes_requested" });
+  assert.equal(second.status, 200, JSON.stringify(second.body));
+  assert.equal(second.body.card.stage, "changes_requested");
+  assert.equal(second.body.card.round, 3);
+  assert.equal(second.body.card.rounds_remaining, 0);
+  assert.equal(second.body.transition.fused, undefined);
 
   assert.equal((await patch(f, id, ADMIN, { stage: "in_review" })).status, 200);
 
@@ -208,7 +221,7 @@ test("rework spends rounds and fuses into the halted stage once the budget runs 
   assert.equal(fused.status, 200, JSON.stringify(fused.body));
   assert.equal(fused.body.card.stage, "blocked");
   assert.equal(fused.body.card.status, "blocked");
-  assert.equal(fused.body.card.round, 3);
+  assert.equal(fused.body.card.round, 4);
   assert.match(fused.body.card.blocker, /max_rounds 2/);
   assert.equal(fused.body.transition.fused, true);
   assert.match(fused.body.transition.reason, /exceeded max_rounds 2/);
@@ -226,7 +239,7 @@ test("max_rounds resolves card over project over global", async (t) => {
   t.after(() => f.close());
 
   const global = (await f.call("/api/workflow")).body.workflow;
-  assert.equal(global.max_rounds, 3);
+  assert.equal(global.max_rounds, 5);
 
   const scoped = await f.call("/api/workflow", {
     method: "PUT",
@@ -241,23 +254,28 @@ test("max_rounds resolves card over project over global", async (t) => {
   const acceptance = await f.call("/api/workflow?project=acceptance");
   assert.equal(acceptance.body.workflow.scope, "project");
   assert.equal(acceptance.body.workflow.max_rounds, 1);
-  assert.equal((await f.call("/api/workflow")).body.workflow.max_rounds, 3);
+  assert.equal((await f.call("/api/workflow")).body.workflow.max_rounds, 5);
 
   const projectCard = await createWork(f, "workflow/rounds-project");
   assert.equal(projectCard.body.card.max_rounds, 1);
 
-  const own = await createWork(f, "workflow/rounds-card", { max_rounds: 5 });
-  assert.equal(own.body.card.max_rounds, 5);
+  const own = await createWork(f, "workflow/rounds-card", { max_rounds: 7 });
+  assert.equal(own.body.card.max_rounds, 7);
   for (const stage of ["claimed", "working", "in_review"]) {
     const moved = await patch(f, own.body.card.id, ADMIN, { stage });
     assert.equal(moved.status, 200);
-    assert.equal(moved.body.card.max_rounds, 5);
+    assert.equal(moved.body.card.max_rounds, 7);
   }
 
-  // The project budget of 1 fuses on the very first rework.
+  // A project budget of 1 buys exactly one complete round-trip: the first
+  // return travels, the second one is fused.
   const id = projectCard.body.card.id;
   for (const stage of ["claimed", "working", "in_review"])
     assert.equal((await patch(f, id, ADMIN, { stage })).status, 200);
+  const first = await patch(f, id, ADMIN, { stage: "changes_requested" });
+  assert.equal(first.body.card.stage, "changes_requested");
+  assert.equal(first.body.card.rounds_remaining, 0);
+  assert.equal((await patch(f, id, ADMIN, { stage: "in_review" })).status, 200);
   const fused = await patch(f, id, ADMIN, { stage: "changes_requested" });
   assert.equal(fused.body.card.stage, "blocked");
   assert.match(fused.body.card.blocker, /max_rounds 1/);
@@ -273,7 +291,7 @@ test("max_rounds resolves card over project over global", async (t) => {
   assert.equal(cleared.status, 200, JSON.stringify(cleared.body));
   assert.equal(
     (await f.call("/api/workflow?project=acceptance")).body.workflow.max_rounds,
-    3,
+    5,
   );
 });
 
@@ -298,14 +316,21 @@ test("a human gate stops agents from promoting merged or deployed", async (t) =>
       `agent should reach ${stage}`,
     );
 
-  const blocked = await patch(f, id, token, { stage: "merged" });
+  // Merging is not a deployment decision: an agent that merged its own
+  // reviewed PR records it without the owner key.
+  const merged = await patch(f, id, token, { stage: "merged" });
+  assert.equal(merged.status, 200, JSON.stringify(merged.body));
+  assert.equal(merged.body.card.stage, "merged");
+
+  // Deployment keeps the gate.
+  const blocked = await patch(f, id, token, { stage: "deployed" });
   assert.equal(blocked.status, 403);
   assert.equal(blocked.body.error.code, "human_gate_required");
   assert.equal(blocked.body.error.human_gate, true);
 
-  const human = await patch(f, id, ADMIN, { stage: "merged" });
+  const human = await patch(f, id, ADMIN, { stage: "deployed" });
   assert.equal(human.status, 200, JSON.stringify(human.body));
-  assert.equal(human.body.card.stage, "merged");
+  assert.equal(human.body.card.stage, "deployed");
 
   // Creation straight onto a gated stage is refused for agents too.
   const jump = await f.call("/api/cards", {
@@ -313,7 +338,7 @@ test("a human gate stops agents from promoting merged or deployed", async (t) =>
     method: "POST",
     body: await f.work("workflow/human-gate-create", {
       body: "x",
-      stage: "merged",
+      stage: "deployed",
     }),
   });
   assert.equal(jump.status, 403);
@@ -377,7 +402,7 @@ test("transition events are monotonic, keyed by revision and never duplicated", 
   assert.equal(review.project, "acceptance");
   assert.equal(review.category, "active");
   assert.equal(review.round, 1);
-  assert.equal(review.max_rounds, 3);
+  assert.equal(review.max_rounds, 5);
   assert.equal(review.actor, "human-owner");
   assert.equal(review.implementer, "kqs@HASHI8");
   assert.equal(review.reviewer, "reviewer@HASHI6");
@@ -513,12 +538,14 @@ test("snapshot and card directory expose the resolved stage display fields", asy
   assert.equal(fromBoard.stage, "initiated");
   assert.equal(fromBoard.stage_label, "已立项");
   assert.equal(fromBoard.round, 1);
-  assert.equal(fromBoard.max_rounds, 3);
+  assert.equal(fromBoard.max_rounds, 5);
+  // Five round-trips are still available before any rework happened.
+  assert.equal(fromBoard.rounds_remaining, 5);
   assert.equal(snapshot.body.workflow.initial, "initiated");
   assert.ok(snapshot.body.workflow.stages.length >= 12);
 
   const compact = await f.call("/api/board?compact=1");
-  assert.equal(compact.body.workflow.max_rounds, 3);
+  assert.equal(compact.body.workflow.max_rounds, 5);
   assert.equal(compact.body.workflow.stages, undefined);
   assert.equal(
     compact.body.cards.find((c) => c.id === id).stage_label,
@@ -528,7 +555,8 @@ test("snapshot and card directory expose the resolved stage display fields", asy
   const directory = await f.call("/api/cards?work_key=workflow/projection");
   const listed = directory.body.cards[0];
   assert.equal(listed.stage, "initiated");
-  assert.equal(listed.rounds_remaining, 2);
+  // `round` 1 means no round-trip has been spent yet, so all five remain.
+  assert.equal(listed.rounds_remaining, 5);
   assert.equal(listed.head_sha, "abcdef1234567");
 });
 
@@ -742,6 +770,11 @@ test("the fuse lands on the configured halted stage and the definition must keep
   await patch(f, id, ADMIN, { stage: "claimed" });
   await patch(f, id, ADMIN, { stage: "working" });
   await patch(f, id, ADMIN, { stage: "in_review" });
+  // One unit is one complete round-trip, so the first return still travels and
+  // only the second one is fused into the renamed halted stage.
+  const first = await patch(f, id, ADMIN, { stage: "changes_requested" });
+  assert.equal(first.body.card.stage, "changes_requested");
+  await patch(f, id, ADMIN, { stage: "in_review" });
   const fused = await patch(f, id, ADMIN, { stage: "changes_requested" });
   assert.equal(fused.status, 200, JSON.stringify(fused.body));
   assert.equal(fused.body.card.stage, "paused");
@@ -765,18 +798,27 @@ test("a budget cleared in the same edit is already in force, and the fuse reason
     blocker: "waiting on vendor",
   });
 
-  // Clearing the card budget inherits the workflow's 3 in this very move.
+  // The card's single unit pays for the first return, which is complete.
+  const first = await patch(f, id, ADMIN, { stage: "changes_requested" });
+  assert.equal(first.status, 200, JSON.stringify(first.body));
+  assert.equal(first.body.card.round, 2);
+  assert.equal(first.body.card.rounds_remaining, 0);
+  await patch(f, id, ADMIN, { stage: "in_review" });
+
+  // Clearing the card budget inherits the workflow's 5 in this very move, so
+  // the second return travels instead of being fused by the exhausted unit.
   const moved = await patch(f, id, ADMIN, {
     stage: "changes_requested",
     max_rounds: "",
   });
   assert.equal(moved.status, 200, JSON.stringify(moved.body));
   assert.equal(moved.body.card.stage, "changes_requested");
-  assert.equal(moved.body.card.round, 2);
-  assert.equal(moved.body.card.max_rounds, 3);
+  assert.equal(moved.body.card.round, 3);
+  assert.equal(moved.body.card.max_rounds, 5);
   assert.equal(moved.body.transition.fused, undefined);
 
-  // Now fuse for real: a single round budget with an existing blocker.
+  // Now fuse for real: back to a single unit with an existing blocker, so the
+  // third return exceeds it.
   await patch(f, id, ADMIN, { max_rounds: 1 });
   await patch(f, id, ADMIN, { stage: "working" });
   await patch(f, id, ADMIN, { stage: "in_review" });
@@ -794,6 +836,9 @@ test("a fused card can leave the halted stage without another round or a self-tr
   const id = created.body.card.id;
   await patch(f, id, ADMIN, { stage: "claimed" });
   await patch(f, id, ADMIN, { stage: "working" });
+  await patch(f, id, ADMIN, { stage: "in_review" });
+  // The one-unit budget pays for the first return; the second one is fused.
+  await patch(f, id, ADMIN, { stage: "changes_requested" });
   await patch(f, id, ADMIN, { stage: "in_review" });
   const fused = await patch(f, id, ADMIN, { stage: "changes_requested" });
   assert.equal(fused.body.card.stage, "blocked");
@@ -1002,10 +1047,10 @@ test("a card carries its own budget apart from the inherited one", async (t) => 
   const f = await fixture();
   t.after(() => f.close());
   const inherited = await createWork(f, "workflow/own-budget-inherit");
-  assert.equal(inherited.body.card.max_rounds, 3);
+  assert.equal(inherited.body.card.max_rounds, 5);
   assert.equal(inherited.body.card.max_rounds_own, null);
-  const own = await createWork(f, "workflow/own-budget-set", { max_rounds: 5 });
-  assert.equal(own.body.card.max_rounds_own, 5);
+  const own = await createWork(f, "workflow/own-budget-set", { max_rounds: 7 });
+  assert.equal(own.body.card.max_rounds_own, 7);
 
   // Raising the project budget must be visible without re-reading the card:
   // the resolved number moves, the card's own override does not.
@@ -1022,7 +1067,7 @@ test("a card carries its own budget apart from the inherited one", async (t) => 
   const ownCard = await f.call(`/api/cards/${own.body.card.id}`);
   assert.equal(
     ownCard.body.card.max_rounds,
-    5,
+    7,
     "an override outlives the project budget",
   );
 });
@@ -1198,16 +1243,21 @@ test("a legacy card's first stage pick walks the graph and records the move", as
   assert.equal(events[0].from_stage, "working");
   assert.equal(events[0].to_stage, "in_review");
 
-  // And the human gate still stops the agent on that same card.
+  // The agent records its own merge, and the deployment gate still stops it on
+  // that same card.
   assert.equal(
     (await patch(f, id, agent.token, { stage: "approved" })).status,
     200,
   );
-  const gate = await patch(f, id, agent.token, { stage: "merged" });
+  assert.equal(
+    (await patch(f, id, agent.token, { stage: "merged" })).status,
+    200,
+  );
+  const gate = await patch(f, id, agent.token, { stage: "deployed" });
   assert.equal(gate.status, 403, JSON.stringify(gate.body));
   assert.equal(gate.body.error.code, "human_gate_required");
   events = (await f.call(`/api/workflow/events?card_id=${id}`)).body.events;
-  assert.equal(events.at(-1).to_stage, "approved");
+  assert.equal(events.at(-1).to_stage, "merged");
 });
 
 test("an empty stage follows the work status instead of skipping the check", async (t) => {
@@ -1446,7 +1496,11 @@ test("a flexible status-only edit keeps the requested status instead of substitu
   const created = await createWork(
     f,
     "workflow/flexible-status",
-    { body: "recorded result", status: "blocked", blocker: "waiting on hardware" },
+    {
+      body: "recorded result",
+      status: "blocked",
+      blocker: "waiting on hardware",
+    },
     token,
   );
   assert.equal(created.status, 200, JSON.stringify(created.body));
@@ -1580,4 +1634,139 @@ test("only the human owner switches mode and a flexible definition needs no fuse
   });
   assert.equal(reset.status, 200, JSON.stringify(reset.body));
   assert.equal(reset.body.workflow.mode, "strict");
+});
+
+test("the default definition buys five round-trips and gates deployment only", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const workflow = (await f.call("/api/workflow")).body.workflow;
+  assert.equal(
+    workflow.max_rounds,
+    5,
+    "the default budget is five round-trips",
+  );
+  const index = new Map(workflow.stages.map((stage) => [stage.key, stage]));
+  assert.equal(index.get("changes_requested").counts_round, true);
+  assert.equal(
+    index.get("merged").human_gate,
+    false,
+    "recording a merge is the agent's own work",
+  );
+  assert.equal(
+    index.get("deployed").human_gate,
+    true,
+    "going live still waits for the owner",
+  );
+});
+
+test("a budget of five allows five complete round-trips and fuses only the sixth", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const created = await createWork(f, "workflow/five-round-trips");
+  const id = created.body.card.id;
+  assert.equal(created.body.card.max_rounds, 5);
+  assert.equal(created.body.card.rounds_remaining, 5);
+  for (const stage of ["claimed", "working", "in_review"])
+    assert.equal((await patch(f, id, ADMIN, { stage })).status, 200);
+
+  for (let trip = 1; trip <= 5; trip += 1) {
+    const back = await patch(f, id, ADMIN, { stage: "changes_requested" });
+    assert.equal(back.status, 200, JSON.stringify(back.body));
+    assert.equal(
+      back.body.card.stage,
+      "changes_requested",
+      `round-trip ${trip} of five must still travel`,
+    );
+    assert.equal(back.body.card.round, trip + 1);
+    assert.equal(back.body.card.rounds_remaining, 5 - trip);
+    assert.equal(back.body.transition.fused, undefined);
+    assert.equal(
+      (await patch(f, id, ADMIN, { stage: "in_review" })).status,
+      200,
+    );
+  }
+
+  // The sixth return is one past a budget of five. This is the boundary HAL
+  // counts too: `round - 1` spent, and a move landing on round N+2 is the first
+  // one over budget, so the board fuses exactly where HAL says it will.
+  const fused = await patch(f, id, ADMIN, { stage: "changes_requested" });
+  assert.equal(fused.status, 200, JSON.stringify(fused.body));
+  assert.equal(fused.body.card.stage, "blocked");
+  assert.equal(fused.body.card.round, 5 + 2);
+  assert.equal(fused.body.transition.fused, true);
+  assert.match(
+    fused.body.transition.reason,
+    /round-trip 6 exceeded max_rounds 5/,
+  );
+});
+
+test("a LAN board in flexible mode lets its shared identity keep the definition true", async (t) => {
+  // Key mode keeps the owner gate whatever the workflow mode is.
+  const keyed = await fixture();
+  t.after(() => keyed.close());
+  const keyAgent = await keyed.addActor("key-mode-agent");
+  const keyRefused = await keyed.call("/api/workflow", {
+    token: keyAgent.token,
+    method: "PUT",
+    body: { expected_version: await versionNow(keyed), max_rounds: 6 },
+  });
+  assert.equal(keyRefused.status, 403);
+  assert.equal(keyRefused.body.error.code, "admin_required");
+
+  // A LAN board in strict mode is still owner-only: the mode is the line.
+  const lan = await fixture({ accessMode: "lan" });
+  t.after(() => lan.close());
+  const strictVersion = await versionNow(lan);
+  const strictRefused = await lan.call("/api/workflow", {
+    token: "",
+    method: "PUT",
+    body: { expected_version: strictVersion, max_rounds: 6 },
+  });
+  assert.equal(strictRefused.status, 403, JSON.stringify(strictRefused.body));
+  assert.equal(strictRefused.body.error.code, "admin_required");
+
+  // The owner opens flexible mode; from then on the shared identity may edit.
+  const flexible = await lan.call("/api/workflow", {
+    method: "PUT",
+    body: { expected_version: strictVersion, mode: "flexible" },
+  });
+  assert.equal(flexible.status, 200, JSON.stringify(flexible.body));
+
+  const stages = flexible.body.workflow.stages.map((stage) =>
+    stage.key === "in_review"
+      ? { ...stage, label: "等评审中", human_gate: true }
+      : stage,
+  );
+  const edited = await lan.call("/api/workflow", {
+    token: "",
+    method: "PUT",
+    body: {
+      expected_version: flexible.body.version,
+      max_rounds: 6,
+      stages,
+    },
+  });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+
+  const after = (await lan.call("/api/workflow")).body.workflow;
+  assert.equal(after.max_rounds, 6);
+  const index = new Map(after.stages.map((stage) => [stage.key, stage]));
+  assert.equal(index.get("in_review").label, "等评审中");
+  assert.equal(index.get("in_review").human_gate, true);
+
+  // Tightening is allowed, loosening is not: once the shared identity puts the
+  // board back into strict mode, only the owner can edit again.
+  const tightened = await lan.call("/api/workflow", {
+    token: "",
+    method: "PUT",
+    body: { expected_version: edited.body.version, mode: "strict" },
+  });
+  assert.equal(tightened.status, 200, JSON.stringify(tightened.body));
+  const relocked = await lan.call("/api/workflow", {
+    token: "",
+    method: "PUT",
+    body: { expected_version: tightened.body.version, mode: "flexible" },
+  });
+  assert.equal(relocked.status, 403);
+  assert.equal(relocked.body.error.code, "admin_required");
 });

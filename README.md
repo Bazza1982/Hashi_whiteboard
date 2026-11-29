@@ -101,6 +101,11 @@ individual agent keys if you need server-attributed names; owner administration
 still requires the owner key. Key mode limits agents to editing their own cards,
 while the owner can edit all cards.
 
+The workflow definition follows the same line. It is a label on a flexible LAN
+board, so that board's shared identity may edit it (and the 「工作流设置」 panel
+saves it without a login). A strict board, and any key-mode board, stays
+owner-only, including the switch away from strict — so loosening is one-way.
+
 Configure the host firewall and address separately. The application does not
 change network adapters, firewall rules or the router. HTTP is unencrypted.
 Do not expose an anonymous LAN board directly to the public Internet; use a

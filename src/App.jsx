@@ -679,6 +679,7 @@ function Board({ actor, access, onSignIn, onLogout }) {
         <div className="header-spacer" />
         <button onClick={() => setDialog("guide")}>使用说明</button>
         <button onClick={() => setDialog("access")}>Agent 接入</button>
+        <button onClick={() => setDialog("workflow")}>工作流设置</button>
         <span className="identity">
           {sharedEdit ? "局域网共享 · 全员可编辑" : actor.name}
         </span>
@@ -1161,6 +1162,13 @@ function Board({ actor, access, onSignIn, onLogout }) {
             await onSignIn(key);
             setDialog("");
           }}
+        />
+      )}
+      {dialog === "workflow" && (
+        <WorkflowDialog
+          sharedEdit={sharedEdit}
+          onSaved={refresh}
+          onClose={() => setDialog("")}
         />
       )}
     </div>
@@ -1925,6 +1933,172 @@ function AdminDialog({ onClose, onSignIn }) {
           登录管理
         </button>
       </form>
+    </Modal>
+  );
+}
+// The board's whole definition in one panel, so nobody has to read
+// data/admin-key.txt to keep the stages, the gates and the round budget
+// truthful. It edits the global definition only: a project override reskins
+// stages for one project and stays an API-level tool.
+function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
+  const [workflow, setWorkflow] = useState(null),
+    [mode, setMode] = useState("strict"),
+    [rounds, setRounds] = useState("5"),
+    [stages, setStages] = useState([]),
+    [error, setError] = useState(""),
+    [notice, setNotice] = useState(""),
+    [busy, setBusy] = useState(false);
+  useEffect(() => {
+    api("/api/workflow")
+      .then((x) => {
+        setWorkflow(x.workflow);
+        setMode(x.workflow.mode || "strict");
+        setRounds(String(x.workflow.max_rounds));
+        setStages(x.workflow.stages.map((stage) => ({ ...stage })));
+      })
+      .catch((e) => setError(e.message));
+  }, []);
+  const editStage = (key, patch) =>
+    setStages((list) =>
+      list.map((stage) => (stage.key === key ? { ...stage, ...patch } : stage)),
+    );
+  const save = async (event) => {
+    event.preventDefault();
+    setBusy(true);
+    setError("");
+    setNotice("");
+    try {
+      const saved = await api("/api/workflow", {
+        method: "PUT",
+        body: {
+          expected_version: workflow.version,
+          mode,
+          max_rounds: Number(rounds),
+          stages,
+        },
+      });
+      setWorkflow(saved.workflow);
+      setMode(saved.workflow.mode);
+      setRounds(String(saved.workflow.max_rounds));
+      setStages(saved.workflow.stages.map((stage) => ({ ...stage })));
+      setNotice(`已保存，工作流版本 ${saved.version}。`);
+      onSaved();
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  };
+  return (
+    <Modal title="工作流设置" onClose={onClose}>
+      <p>这是全板设置，对所有项目生效。项目级覆盖仍走接口，不在这里改。</p>
+      {!workflow ? (
+        <p
+          className={error ? "error" : "muted"}
+          role={error ? "alert" : undefined}
+        >
+          {error || "正在读取工作流…"}
+        </p>
+      ) : (
+        <form onSubmit={save}>
+          <Field label="工作流模式">
+            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+              <option value="flexible">
+                flexible · 灵活：阶段只作记录，不拦任何移动
+              </option>
+              <option value="strict">
+                strict · 严格：按流转图、人工放行和轮次熔断
+              </option>
+            </select>
+          </Field>
+          <Field
+            label="轮次上限（完整返工往返）"
+            type="number"
+            min="1"
+            max="50"
+            value={rounds}
+            onChange={(e) => setRounds(e.target.value)}
+            required
+          />
+          <p className="muted">
+            1 个单位是一次完整往返：打回整改、重新送审。 填 5 就是允许连续 5
+            次打回仍然可以再改，第 6 次才熔断。
+          </p>
+          <table className="workflow-stages">
+            <thead>
+              <tr>
+                <th>阶段</th>
+                <th>显示标签</th>
+                <th>人工放行</th>
+                <th>计入轮次</th>
+              </tr>
+            </thead>
+            <tbody>
+              {stages.map((stage) => (
+                <tr key={stage.key}>
+                  <td>
+                    <code>{stage.key}</code>
+                    {stage.category === "halted" ? (
+                      <small> · 熔断落点</small>
+                    ) : null}
+                  </td>
+                  <td>
+                    <input
+                      aria-label={`${stage.key} 显示标签`}
+                      value={stage.label}
+                      maxLength={60}
+                      onChange={(e) =>
+                        editStage(stage.key, { label: e.target.value })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`${stage.key} 人工放行`}
+                      checked={Boolean(stage.human_gate)}
+                      onChange={(e) =>
+                        editStage(stage.key, { human_gate: e.target.checked })
+                      }
+                    />
+                  </td>
+                  <td>
+                    <input
+                      type="checkbox"
+                      aria-label={`${stage.key} 计入轮次`}
+                      checked={Boolean(stage.counts_round)}
+                      onChange={(e) =>
+                        editStage(stage.key, { counts_round: e.target.checked })
+                      }
+                    />
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+          <p className="muted">
+            “人工放行”只在 strict 模式生效：勾上的阶段，Agent
+            不能自行进入。灵活模式下它只是一条记录，移动不受限制。 建议保留
+            deployed 的人工放行，合并（merged）不必拦。
+          </p>
+          <p className="muted">
+            {sharedEdit
+              ? mode === "flexible"
+                ? "局域网共享 + 灵活模式：不需要管理员登录就能保存。"
+                : "严格模式下只有白板主人（管理员密钥）可以保存，包括切换模式。"
+              : "当前是密钥模式：只有白板主人可以保存这些设置。"}
+          </p>
+          {error && (
+            <p className="error" role="alert">
+              {error}
+            </p>
+          )}
+          {notice && <p className="notice">{notice}</p>}
+          <button className="primary" type="submit" disabled={busy}>
+            {busy ? "保存中…" : "保存设置"}
+          </button>
+        </form>
+      )}
     </Modal>
   );
 }
