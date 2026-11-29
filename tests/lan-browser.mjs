@@ -12,6 +12,14 @@ const f = await fixture({
   accessMode: "lan",
   allowedSubnets: ["127.0.0.0/8", `${lan}/32`],
 });
+// The settings panel is the flexible-board surface: switch the board with the
+// owner key first, exactly as the owner would.
+const beforeSwitch = (await f.call("/api/workflow")).body.workflow;
+const switched = await f.call("/api/workflow", {
+  method: "PUT",
+  body: { expected_version: beforeSwitch.version, mode: "flexible" },
+});
+if (switched.status !== 200) throw new Error(JSON.stringify(switched.body));
 let browser;
 try {
   const url = `http://${lan}:${f.server.address().port}`;
@@ -106,6 +114,22 @@ try {
   await expect(
     pa.getByText("局域网内的 Agent 可直接读写，无需密钥。", { exact: false }),
   ).toBeVisible();
+  await pa.getByRole("button", { name: "关闭窗口", exact: true }).click();
+  // The workflow settings panel saves without the admin key on a flexible LAN
+  // board, so nobody has to read data/admin-key.txt to fix a stage.
+  await pa.getByRole("button", { name: "工作流设置", exact: true }).click();
+  const rounds = pa.getByLabel("轮次上限（完整返工往返）", { exact: true });
+  await expect(rounds).toHaveValue("5");
+  await rounds.fill("6");
+  await pa.getByLabel("in_review 显示标签", { exact: true }).fill("等评审中");
+  await pa.getByRole("button", { name: "保存设置", exact: true }).click();
+  await expect(pa.getByText(/已保存，工作流版本/)).toBeVisible();
+  await expect
+    .poll(async () => (await f.call("/api/workflow")).body.workflow.max_rounds)
+    .toBe(6);
+  const savedStages = (await f.call("/api/workflow")).body.workflow.stages;
+  expect(savedStages.find((s) => s.key === "in_review").label).toBe("等评审中");
+  await pa.getByRole("button", { name: "关闭窗口", exact: true }).click();
   expect(errors).toEqual([]);
   console.log(
     JSON.stringify({

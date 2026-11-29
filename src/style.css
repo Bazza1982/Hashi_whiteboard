@@ -967,6 +967,45 @@ small {
   width: 100%;
   margin-top: 9px;
 }
+.workflow-stages {
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12px;
+  margin: 4px 0 10px;
+}
+.workflow-stages th {
+  text-align: left;
+  font-size: 11px;
+  font-weight: 600;
+  color: #718099;
+  padding: 4px 6px;
+  border-bottom: 1px solid #e6ecf6;
+}
+.workflow-stages td {
+  padding: 4px 6px;
+  border-bottom: 1px solid #f0f3f9;
+  vertical-align: middle;
+}
+.workflow-stages code {
+  font-size: 11px;
+  color: #33405a;
+}
+.workflow-stages small {
+  font-size: 10px;
+  color: #8895ab;
+}
+.workflow-stages input:not([type="checkbox"]) {
+  width: 100%;
+  padding: 3px 6px;
+  font-size: 12px;
+}
+.workflow-stages input[type="checkbox"] {
+  width: 15px;
+  height: 15px;
+}
+.modal .notice {
+  color: #1d6b46;
+}
 .key-result {
   background: #f0f5ff;
   border: 1px solid #d9e4ff;

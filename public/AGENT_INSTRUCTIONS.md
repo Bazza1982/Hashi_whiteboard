@@ -36,7 +36,9 @@
 
 两种模式下阶段、`status` 和 `workflow_mode` 都真实记录，事件流照常写入，所以报告、看板与自动化仍能看到工作停在哪里——灵活模式只是不加限制，不是不记状态。移动仍用 `PATCH /api/cards/:id` 的 `changes.stage`，与正文更新同一次提交。
 
-两种模式都不允许破坏数据本身：目标阶段必须存在于定义中（否则 `400 unknown_stage`）；定义不能删掉仍有卡停放的阶段（否则 `409 workflow_strands_cards`，要退役阶段请改为 `deprecated`）；`stage` 与 `status` 必须相符。灵活模式下只发 `status` 时，卡会落到真正带该状态的阶段（含已弃用阶段）；若定义里没有这种阶段，返回 `409 status_stage_unavailable`，不会悄悄换成别的状态。切换模式只能由人类所有者执行 `PUT /api/workflow {"mode":"flexible","expected_version":N}`；模式是全板设置，不能按项目覆盖。
+两种模式都不允许破坏数据本身：目标阶段必须存在于定义中（否则 `400 unknown_stage`）；定义不能删掉仍有卡停放的阶段（否则 `409 workflow_strands_cards`，要退役阶段请改为 `deprecated`）；`stage` 与 `status` 必须相符。灵活模式下只发 `status` 时，卡会落到真正带该状态的阶段（含已弃用阶段）；若定义里没有这种阶段，返回 `409 status_stage_unavailable`，不会悄悄换成别的状态。改定义与切模式都用 `PUT /api/workflow {"mode":"flexible","expected_version":N}`；模式是全板设置，不能按项目覆盖。谁能改：密钥模式下只有人类所有者；局域网模式且当前是灵活模式时，共享的局域网身份也能改（含切换模式），因为那时定义只是标签；局域网模式但当前是严格模式时仍只有所有者能改，包括切走严格模式——所以放宽是单向的，Agent 不能把严格板子解锁。除密钥模式外，页面顶部「工作流设置」可以直接改这些内容。
+
+轮次预算：`max_rounds` 的 1 个单位是**一次完整返工往返**（打回整改 + 重新送审），默认 5。卡片的 `round` 从 1 起算，已花往返 = `round - 1`，剩余 = `max_rounds - (round - 1)`；预算为 N 时前 N 次打回都照常放行，第 N+1 次才熔断。`merged`（已合并）不设人工放行，`deployed`（已部署）保留人工放行。
 
 示例（将占位 ID 替换为从白板读到的真实 ID）：
 

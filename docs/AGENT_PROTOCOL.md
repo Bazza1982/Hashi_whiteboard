@@ -144,8 +144,16 @@ team's process. Both are readable on every card; only `stage` is new.
 
 ### Strict and flexible modes
 
-The board runs in one of two board-wide modes. The human owner sets it; a
-project override cannot change it.
+The board runs in one of two board-wide modes; a project override cannot change
+it. Who may set it depends on the access mode and on the mode already in force:
+
+- in key mode, only the human owner (the admin key);
+- on a LAN board running `flexible`, the shared LAN identity may edit the
+  definition and the mode, because a flexible definition is a label rather than
+  a gate;
+- a LAN board running `strict` is owner-only, including the switch away from
+  `strict`. That makes loosening one-way: agents may keep a flexible board
+  truthful or tighten it, never ungate a strict one.
 
 | Mode               | What the stage does                                                        |
 | ------------------ | -------------------------------------------------------------------------- |
@@ -172,7 +180,8 @@ A status-only edit therefore lands on a stage that truly carries the requested
 status, a deprecated one included; a definition with no such stage answers
 `409 status_stage_unavailable` rather than quietly storing a different status.
 
-Switch modes as the human owner:
+Switch modes (with the owner key, or from the LAN shared identity while the board
+is flexible):
 
 ```json
 PUT /api/workflow
@@ -223,12 +232,13 @@ In `strict` mode:
   `409 stage_deprecated`. Deprecated stages stay readable on existing cards and
   can still be left.
 - `blocked` still requires `blocker`, `done` still requires a recorded result.
-- A stage with `human_gate: true` (default: `merged`, `deployed`) only accepts
-  the human board owner. Agents must stop and ask; this is not a hint.
+- A stage with `human_gate: true` (default: `deployed` only — an agent that
+  merged its own reviewed PR records `merged` itself) only accepts the human
+  board owner. Agents must stop and ask before deploying; this is not a hint.
 - Entering a stage with `counts_round: true` (`changes_requested`) spends one
-  round. When the next round would exceed the budget the card is fused into the
-  workflow's fuse stage and the reason is written into `blocker`; the response
-  carries `transition.fused` and `transition.reason`.
+  complete round-trip. When that would go past the budget the card is fused into
+  the workflow's fuse stage and the reason is written into `blocker`; the
+  response carries `transition.fused` and `transition.reason`.
 
 In `flexible` mode none of the above applies: any stage is accepted from any
 stage, the round still increments as a count, nothing is ever fused, and the
@@ -280,7 +290,14 @@ never fused straight back, so `blocked → archived` completes normally.
 
 `max_rounds` resolves card → project → global. Set it on one card for an
 unusually long review, on a project for a stricter process, or globally for the
-whole board. Empty means inherit.
+whole board. Empty means inherit. The built-in default is **5**.
+
+One unit is a **complete rework round-trip**: one `changes_requested` that sends
+the card back to its implementer, plus the review that follows it. `round` counts
+the card's first standing as 1, so the round-trips already spent are
+`round - 1` and `rounds_remaining` reports `max_rounds - (round - 1)`. With a
+budget of `N`, the first `N` returns travel and only the `N+1`th is fused, so
+`max_rounds: 5` means five complete round-trips — not five stage transitions.
 
 A `max_rounds` sent in the same `PATCH` as the stage move is the budget used for
 that move, including an explicit clear (`""`), which falls back to the workflow
@@ -308,7 +325,12 @@ hole: read `GET /api/board` for current state, then continue from
 
 ### Changing the definition
 
-Only the human owner may edit it:
+Anyone may read it; editing needs a licence to change the board's rules. The
+human owner always has one. On a LAN board in `flexible` mode the shared LAN
+identity has one too, because nothing there is enforced — the same pages show a
+「工作流设置」panel that saves the same `PUT` without asking for the admin key.
+A `403 admin_required` therefore means one of two things: the board is in key
+mode, or it is a strict board. Do not retry blindly; ask the owner.
 
 ```json
 PUT /api/workflow
