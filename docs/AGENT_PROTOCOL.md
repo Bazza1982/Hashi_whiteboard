@@ -208,12 +208,18 @@ mode an unkeyed request gets `401`, in lan mode the shared identity answers.
 - `scope` – `global` or `project`, so you know which layer answered
 
 Card reads, the directory and the snapshot add `stage`, `stage_label`,
-`stage_category`, `workflow_mode`, `round`, `max_rounds`, `max_rounds_own` and
-`rounds_remaining`. `max_rounds` is the resolved budget in force for the card and
-`max_rounds_own` is the card's own override (`null` when it inherits), so a
-reader with a fresher project budget can do the arithmetic itself instead of
-reusing a number resolved earlier. Labels come from the configuration at read
-time, so a relabel is immediately visible everywhere.
+`stage_category`, `workflow_mode`, `round`, `max_rounds`, `max_rounds_own`,
+`max_rounds_own_unlimited`, `max_rounds_unlimited` and `rounds_remaining`.
+`max_rounds` is the resolved budget in force for the card and `max_rounds_own`
+is the card's own override (`null` when it inherits), so a reader with a fresher
+project budget can do the arithmetic itself instead of reusing a number resolved
+earlier. A budget of `unlimited` has no number to report, so the resolved value
+is `null` and `max_rounds_unlimited` is `true`; the card's own "no limit" choice
+is likewise `max_rounds_own_unlimited`, because the numeric override field is
+`null` in that case and would otherwise read as inherited. Workflow events carry
+the same pair (`max_rounds`, `max_rounds_unlimited`) so a feed and a card never
+describe one budget two ways. Labels come from the configuration at read time,
+so a relabel is immediately visible everywhere.
 
 ### Moving a card
 
@@ -290,7 +296,11 @@ never fused straight back, so `blocked → archived` completes normally.
 
 `max_rounds` resolves card → project → global. Set it on one card for an
 unusually long review, on a project for a stricter process, or globally for the
-whole board. Empty means inherit. The built-in default is **5**.
+whole board. Empty means inherit. The built-in default is **5**. Every layer
+accepts the same three forms — any positive integer (there is no upper cap), the
+literal `unlimited` for a budget that never fuses, or empty to inherit — and all
+of them are parsed by the same validator, so a card cannot end up with a budget
+the board would have rejected.
 
 One unit is a **complete rework round-trip**: one `changes_requested` that sends
 the card back to its implementer, plus the review that follows it. `round` counts
@@ -311,7 +321,8 @@ with a monotonic `seq`:
 `GET /api/workflow/events?after=<seq>&limit=100&card_id=<id>`
 
 Each event carries `event_id`, `card_id`, `work_key`, `project`, `revision`,
-`from_stage`, `to_stage`, `category`, `round`, `max_rounds`, `actor`,
+`from_stage`, `to_stage`, `category`, `round`, `max_rounds`,
+`max_rounds_unlimited`, `actor`,
 `implementer`, `reviewer`, `tester`, `pr_url`, `head_sha`, `last_verdict`,
 `test_env`, `next_step`, plus `requested_stage`, `reason` and `fused` when the
 round fuse fired, and `entry: "status"` when a status-only edit moved the stage.

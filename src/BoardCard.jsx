@@ -41,6 +41,10 @@ export default memo(function BoardCard({ data, selected }) {
     card.kind === "work" &&
     card.status === "in_progress" &&
     Date.now() - Date.parse(card.updated_at) > 86400000;
+  // `max_rounds` is null when the budget never fuses, so printing it directly
+  // would read as "第 1/1 轮" and claim a one-round budget that does not exist.
+  const unlimitedRounds = Boolean(card.max_rounds_unlimited);
+  const roundLabel = `第 ${card.round || 1}/${unlimitedRounds ? "无上限" : card.max_rounds || 1} 轮`;
   return (
     <article
       className={`board-card ${card.kind} ${card.status} ${selected ? "selected" : ""} ${card.archived_at ? "archived" : ""}`}
@@ -89,14 +93,12 @@ export default memo(function BoardCard({ data, selected }) {
       {card.kind === "work" && card.stage && (
         <div
           className={`card-stage ${card.stage_category || "active"}`}
-          title={`阶段 ${card.stage} · 第 ${card.round || 1}/${card.max_rounds || 1} 轮`}
+          title={`阶段 ${card.stage} · ${roundLabel}`}
         >
           <span className="card-stage-label">
             {card.stage_label || card.stage}
           </span>
-          <span className="card-round">
-            第 {card.round || 1}/{card.max_rounds || 1} 轮
-          </span>
+          <span className="card-round">{roundLabel}</span>
         </div>
       )}
       {card.kind === "work" && card.work_key && (

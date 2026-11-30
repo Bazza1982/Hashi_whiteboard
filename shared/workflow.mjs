@@ -1,7 +1,14 @@
 // Data-driven workflow definition for board cards.
 // Stages, labels, allowed transitions and the round budget live in the board
 // database and can be edited at runtime; nothing here is the only truth.
-import { fail } from "./contract.mjs";
+// The budget parser lives in contract.mjs because per-card edits validate with
+// it too; re-exported here so the definition modules keep one import site.
+import { fail, coerceRounds, isUnlimitedRounds } from "./contract.mjs";
+export {
+  UNLIMITED_ROUNDS,
+  isUnlimitedRounds,
+  coerceRounds,
+} from "./contract.mjs";
 
 export const WORKFLOW_VERSION = 1;
 // One max_rounds unit is a complete rework round-trip: a card is sent back for
@@ -200,20 +207,6 @@ const flag = (value, name, fallback = false) => {
   );
   return value;
 };
-export function coerceRounds(value, name = "max_rounds") {
-  if (value === undefined || value === null || value === "") return null;
-  const n =
-    typeof value === "number"
-      ? value
-      : Number.parseInt(String(value).trim(), 10);
-  fail(
-    Number.isSafeInteger(n) && n >= 1 && n <= 50,
-    "invalid_max_rounds",
-    `${name} must be an integer between 1 and 50, or empty to inherit.`,
-  );
-  return n;
-}
-
 /** Validate and normalise a stage list. Throws BoardError with a readable reason. */
 export function validateStages(input) {
   fail(

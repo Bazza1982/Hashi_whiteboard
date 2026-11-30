@@ -31,7 +31,14 @@ export function createApp({
   allowedSubnets = ["127.0.0.0/8"],
 } = {}) {
   validateAccess(accessMode, allowedSubnets);
-  const access = { mode: accessMode, shared_edit: accessMode === "lan" };
+  // free mode keeps shared editing but also drops the subnet filter and the
+  // owner-only rules, so a client that can open the board can run it.
+  const free = accessMode === "free";
+  const access = {
+    mode: accessMode,
+    shared_edit: accessMode === "lan" || free,
+    free,
+  };
   fail(
     typeof adminKey === "string" && adminKey.length >= 32,
     "invalid_key",
@@ -39,6 +46,7 @@ export function createApp({
   );
   const store = new BoardStore(dataDir, adminKey, {
       sharedEdit: access.shared_edit,
+      freeMode: access.free,
     }),
     app = express(),
     sessions = new Map(),
@@ -46,8 +54,11 @@ export function createApp({
     attempts = new Map();
   app.disable("x-powered-by");
   app.use((req, res, next) => {
+    // free mode serves every reachable client, the Cloudflare tunnel included,
+    // so the configured subnet list stops being a door here.
     if (
       access.shared_edit &&
+      !access.free &&
       !networkAllowed(req.socket.remoteAddress, allowedSubnets)
     )
       return res.status(403).json({

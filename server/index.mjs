@@ -27,9 +27,11 @@ const server = service.app.listen(port, host, () => {
         if (address.family === "IPv4" && !address.internal)
           console.log(`LAN: http://${address.address}:${port}`);
   console.log(
-    accessMode === "lan"
-      ? `Access: LAN shared editing without a key. Allowed: ${allowedSubnets.join(", ")}`
-      : "Access: run npm run access in this project.",
+    accessMode === "free"
+      ? "Access: FREE mode. Any client that can reach this port administers the board: definition edits, gates, round budget and actors. No key, no subnet filter."
+      : accessMode === "lan"
+        ? `Access: LAN shared editing without a key. Allowed: ${allowedSubnets.join(", ")}`
+        : "Access: run npm run access in this project.",
   );
   console.log(`Data: ${dataDir}`);
   console.log(

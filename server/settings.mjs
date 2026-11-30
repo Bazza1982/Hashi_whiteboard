@@ -38,8 +38,10 @@ export function networkAllowed(address, allowedSubnets) {
   });
 }
 export function validateAccess(mode, allowedSubnets) {
-  if (!["key", "lan"].includes(mode))
-    throw new Error("access_mode must be key or lan.");
+  // free = unrestricted: no key, no subnet filter, full board administration.
+  // It is opt-in on purpose; nothing switches a board into it by itself.
+  if (!["key", "lan", "free"].includes(mode))
+    throw new Error("access_mode must be key, lan or free.");
   if (!Array.isArray(allowedSubnets) || !allowedSubnets.length)
     throw new Error("allowed_subnets must be a non-empty list.");
   allowedSubnets.forEach(subnet);

@@ -63,10 +63,30 @@ const blank = {
 };
 const fieldValue = (card, key) =>
   // The round budget field edits the card's own override, so it must show the
-  // override — not the inherited total that the card carries for display.
+  // override — not the inherited total that the card carries for display. The
+  // numeric override field is null for "no limit", so the flag restores the
+  // word; otherwise the form would quietly turn an unlimited card into an
+  // inheriting one the next time anything else on the card was saved.
   key === "max_rounds"
-    ? (card.max_rounds_own ?? "")
+    ? card.max_rounds_own_unlimited
+      ? "unlimited"
+      : (card.max_rounds_own ?? "")
     : (card[key] ?? (key === "announcement" ? false : ""));
+const isUnlimitedRoundsValue = (value) =>
+  typeof value === "string" && value.trim().toLowerCase() === "unlimited";
+// Mirrors the server's budget contract: a whole positive integer, the word
+// "unlimited", or empty to inherit. Validating the whole input here is the
+// point — sending "500.5" and letting the server read it as 500 would save a
+// budget the user never asked for.
+const roundsProblem = (value, allowEmpty = true) => {
+  const raw = String(value ?? "").trim();
+  if (!raw) return allowEmpty ? "" : "请填写轮次上限（正整数或 unlimited）。";
+  if (raw.toLowerCase() === "unlimited") return "";
+  const n = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(n) && n >= 1
+    ? ""
+    : "轮次上限只能是正整数、unlimited，或留空继承。";
+};
 const messages = {
   unauthorized: "访问已过期，请重新登录。",
   owner_mismatch: "这张卡片属于其他 Agent。您可以留言，或请负责人交接。",
@@ -103,7 +123,8 @@ const messages = {
   status_stage_conflict:
     "阶段与工作状态对不上：请只改阶段（状态会自动跟随），或只改工作状态（由它挑阶段）。",
   human_gate_required: "这个阶段需要人类在白板上放行，Agent 不能自行推进。",
-  invalid_max_rounds: "轮次上限请填 1–50 的整数，留空表示继承。",
+  invalid_max_rounds:
+    "轮次上限请填任意正整数，或填 unlimited 表示不限制，留空表示继承。",
   invalid_head_sha: "请填写 7–64 位的提交 SHA。",
   invalid_verdict: "评审结论不在允许范围内。",
   admin_required: "只有白板主人可以修改工作流定义。",
@@ -680,8 +701,21 @@ function Board({ actor, access, onSignIn, onLogout }) {
         <button onClick={() => setDialog("guide")}>使用说明</button>
         <button onClick={() => setDialog("access")}>Agent 接入</button>
         <button onClick={() => setDialog("workflow")}>工作流设置</button>
-        <span className="identity">
-          {sharedEdit ? "局域网共享 · 全员可编辑" : actor.name}
+        <span
+          className="identity"
+          title={
+            access?.free
+              ? "绝对自由模式：能打开本页面的客户端都可以改工作流定义、关人工放行、改轮次、管身份；不校验密钥，也不受允许网段限制。"
+              : access?.mode === "lan"
+                ? "局域网模式：局域网内的客户端无需密钥即可读写卡片；工作流定义在严格模式下仍只有白板主人能改。"
+                : "密钥模式：所有读写都需要密钥。"
+          }
+        >
+          {access?.free
+            ? "绝对自由模式 · 无密钥无限制"
+            : sharedEdit
+              ? "局域网共享 · 全员可编辑"
+              : actor.name}
         </span>
         <button
           className="quiet"
@@ -1167,6 +1201,7 @@ function Board({ actor, access, onSignIn, onLogout }) {
       {dialog === "workflow" && (
         <WorkflowDialog
           sharedEdit={sharedEdit}
+          access={access}
           onSaved={refresh}
           onClose={() => setDialog("")}
         />
@@ -1442,6 +1477,37 @@ function Inspector({
         <p role={error ? "alert" : undefined}>{error || "正在读取…"}</p>
       </aside>
     );
+  // Only the card's own override pins its budget. An inheriting card must show
+  // the figure from the freshest project/global definition: the snapshot's
+  // resolved value was computed when this panel opened, so a board or project
+  // edit received since then would leave the panel claiming "never fuses"
+  // while the server already enforces a real budget. The snapshot is only the
+  // fallback until that definition arrives.
+  const ownRounds =
+    Number.isSafeInteger(base.max_rounds_own) && base.max_rounds_own >= 1
+      ? base.max_rounds_own
+      : null;
+  const inheritedRounds = workflow ? workflow.max_rounds : undefined;
+  const budget = base.max_rounds_own_unlimited
+    ? { unlimited: true, rounds: null }
+    : ownRounds !== null
+      ? { unlimited: false, rounds: ownRounds }
+      : inheritedRounds !== undefined
+        ? isUnlimitedRoundsValue(inheritedRounds)
+          ? { unlimited: true, rounds: null }
+          : {
+              unlimited: false,
+              rounds: Number.isSafeInteger(inheritedRounds)
+                ? inheritedRounds
+                : (base.max_rounds ?? 3),
+            }
+        : {
+            unlimited: base.max_rounds_unlimited === true,
+            rounds: base.max_rounds ?? 3,
+          };
+  // The save path must refuse a typo instead of letting the server coerce it
+  // into another budget, so every budget input shares one check.
+  const roundsProblemHere = roundsProblem(form.max_rounds);
   const canWrite =
       sharedEdit || actor.role === "human" || base.owner_id === actor.id,
     conflict = Boolean(latest && latest.revision !== base.revision);
@@ -1531,6 +1597,10 @@ function Inspector({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (roundsProblemHere) {
+              setError(roundsProblemHere);
+              return;
+            }
             const changes = Object.fromEntries(
               CARD_FIELDS.filter((k) => form[k] !== fieldValue(base, k)).map(
                 (k) => [k, form[k]],
@@ -1617,16 +1687,25 @@ function Inspector({
             {base.kind === "work" && (
               <small className="muted">
                 当前第 {base.round || 1} 轮 / 上限{" "}
-                {/* The card's own override wins; otherwise the freshly read
-                    project/global budget, so a hot edit reaches a detail panel
-                    that was opened before it. */}
-                {base.max_rounds_own ??
-                  workflow?.max_rounds ??
-                  base.max_rounds ??
-                  3}{" "}
-                {workflow?.mode === "flexible"
-                  ? "轮（仅供参考，不会熔断）。灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
-                  : "轮。退回重做消耗一轮，超出上限自动熔断为「已熔断」；只能按规定阶段推进。"}
+                {/* `budget` above already merged the card's own override with
+                    the freshest definition, so an unlimited card and an
+                    inheriting card whose board just became unlimited both read
+                    plainly here. */}
+                {budget.unlimited ? (
+                  <>
+                    不限制（永不熔断）。
+                    {workflow?.mode === "flexible"
+                      ? "灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
+                      : "只能按规定阶段推进。"}
+                  </>
+                ) : (
+                  <>
+                    {budget.rounds}{" "}
+                    {workflow?.mode === "flexible"
+                      ? "轮（仅供参考，不会熔断）。灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
+                      : "轮。退回重做消耗一轮，超出上限自动熔断为「已熔断」；只能按规定阶段推进。"}
+                  </>
+                )}
               </small>
             )}
             <Field
@@ -1703,13 +1782,22 @@ function Inspector({
                     </select>
                   </Field>
                   <Field
-                    label="本轮轮次上限（留空继承）"
-                    type="number"
-                    min="1"
-                    max="50"
+                    label="本轮轮次上限（留空继承，填 unlimited 不限制）"
+                    // A number input with an upper bound cannot express "unlimited"
+                    // and silently caps large values, so the budget stays a text
+                    // field and the server parses it exactly as the board does.
+                    type="text"
+                    inputMode="text"
                     value={form.max_rounds ?? ""}
                     onChange={change("max_rounds")}
+                    placeholder="例如 7、500 或 unlimited"
+                    aria-invalid={roundsProblemHere ? "true" : undefined}
                   />
+                  {roundsProblemHere && (
+                    <p className="notice" role="alert">
+                      {roundsProblemHere}
+                    </p>
+                  )}
                   <Field
                     label="审阅提交 SHA"
                     value={form.head_sha ?? ""}
@@ -1746,7 +1834,11 @@ function Inspector({
                 </details>
               </>
             )}
-            <button className="primary" type="submit" disabled={saving}>
+            <button
+              className="primary"
+              type="submit"
+              disabled={saving || Boolean(roundsProblemHere)}
+            >
               {saving ? "正在保存…" : "保存内容"}
             </button>
           </fieldset>
@@ -1940,13 +2032,16 @@ function AdminDialog({ onClose, onSignIn }) {
 // data/admin-key.txt to keep the stages, the gates and the round budget
 // truthful. It edits the global definition only: a project override reskins
 // stages for one project and stays an API-level tool.
-function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
+function WorkflowDialog({ sharedEdit, access, onSaved, onClose }) {
   const [workflow, setWorkflow] = useState(null),
     [mode, setMode] = useState("strict"),
     [rounds, setRounds] = useState("5"),
     [stages, setStages] = useState([]),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
+    // Switching workflow mode changes how every card on the board is treated,
+    // so it never rides along silently with an ordinary save.
+    [modeConfirm, setModeConfirm] = useState(false),
     [busy, setBusy] = useState(false);
   useEffect(() => {
     api("/api/workflow")
@@ -1964,6 +2059,14 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
     );
   const save = async (event) => {
     event.preventDefault();
+    // The board definition needs a budget, and a typo must be refused here
+    // rather than converted into a different number by the server.
+    const problem = roundsProblem(rounds, false);
+    if (problem) {
+      setNotice("");
+      setError(problem);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -1973,12 +2076,16 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
         body: {
           expected_version: workflow.version,
           mode,
-          max_rounds: Number(rounds),
+          max_rounds:
+            rounds.trim().toLowerCase() === "unlimited"
+              ? "unlimited"
+              : Number(rounds.trim()),
           stages,
         },
       });
       setWorkflow(saved.workflow);
       setMode(saved.workflow.mode);
+      setModeConfirm(false);
       setRounds(String(saved.workflow.max_rounds));
       setStages(saved.workflow.stages.map((stage) => ({ ...stage })));
       setNotice(`已保存，工作流版本 ${saved.version}。`);
@@ -2002,7 +2109,13 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
       ) : (
         <form onSubmit={save}>
           <Field label="工作流模式">
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+            <select
+              value={mode}
+              onChange={(e) => {
+                setMode(e.target.value);
+                setModeConfirm(false);
+              }}
+            >
               <option value="flexible">
                 flexible · 灵活：阶段只作记录，不拦任何移动
               </option>
@@ -2013,16 +2126,20 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
           </Field>
           <Field
             label="轮次上限（完整返工往返）"
-            type="number"
-            min="1"
-            max="50"
             value={rounds}
             onChange={(e) => setRounds(e.target.value)}
+            aria-invalid={roundsProblem(rounds, false) ? "true" : undefined}
             required
           />
+          {roundsProblem(rounds, false) && (
+            <p className="notice" role="alert">
+              {roundsProblem(rounds, false)}
+            </p>
+          )}
           <p className="muted">
             1 个单位是一次完整往返：打回整改、重新送审。 填 5 就是允许连续 5
-            次打回仍然可以再改，第 6 次才熔断。
+            次打回仍然可以再改，第 6 次才熔断；任意正整数都可以。 填
+            <code>unlimited</code> 表示完全不限制轮次，永不熔断。
           </p>
           <table className="workflow-stages">
             <thead>
@@ -2082,19 +2199,42 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
             deployed 的人工放行，合并（merged）不必拦。
           </p>
           <p className="muted">
-            {sharedEdit
-              ? mode === "flexible"
-                ? "局域网共享 + 灵活模式：不需要管理员登录就能保存。"
-                : "严格模式下只有白板主人（管理员密钥）可以保存，包括切换模式。"
-              : "当前是密钥模式：只有白板主人可以保存这些设置。"}
+            {access?.free
+              ? "绝对自由模式：能打开本页面的客户端都能保存这些设置，不受工程模式限制，也不受允许网段限制。"
+              : sharedEdit
+                ? mode === "flexible"
+                  ? "局域网共享 + 灵活模式：不需要管理员登录就能保存。"
+                  : "严格模式下只有白板主人（管理员密钥）可以保存，包括切换模式。"
+                : "当前是密钥模式：只有白板主人可以保存这些设置。"}
           </p>
+          {workflow && mode !== workflow.mode ? (
+            <label className="muted mode-confirm">
+              <input
+                type="checkbox"
+                checked={modeConfirm}
+                onChange={(e) => setModeConfirm(e.target.checked)}
+              />
+              我确认把工作流从 {workflow.mode} 切换为 {mode}：
+              {mode === "flexible"
+                ? "之后任何阶段都能互相移动，不再有人工放行和轮次熔断。"
+                : "之后按流转图、人工放行和轮次熔断执行，被拒的移动不会生效。"}
+            </label>
+          ) : null}
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
           {notice && <p className="notice">{notice}</p>}
-          <button className="primary" type="submit" disabled={busy}>
+          <button
+            className="primary"
+            type="submit"
+            disabled={
+              busy ||
+              Boolean(roundsProblem(rounds, false)) ||
+              (workflow && mode !== workflow.mode && !modeConfirm)
+            }
+          >
             {busy ? "保存中…" : "保存设置"}
           </button>
         </form>
