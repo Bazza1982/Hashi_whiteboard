@@ -261,6 +261,11 @@ export class BoardStore {
       // fresher project/global budget can resolve the number itself instead of
       // reusing a value that was resolved when its snapshot was taken.
       max_rounds_own: own === UNLIMITED_ROUNDS ? null : own,
+      // The numeric field above cannot carry "unlimited", so the card's own
+      // "no limit" choice needs its own flag. Without it a card that asked for
+      // an unlimited budget is indistinguishable from one that simply inherits,
+      // and the edit form would silently drop the choice on the next save.
+      max_rounds_own_unlimited: own === UNLIMITED_ROUNDS,
       // `round` counts the card's first standing as 1, so the rework round-trips
       // already spent are `round - 1`. Reporting `maxRounds - round` would show
       // one budget unit already gone before any rework happened, and HAL reads
@@ -605,8 +610,10 @@ export class BoardStore {
       mode: plan.mode || "strict",
       round: card.round,
       // Same shape as the card: no budget reads as null, never as a string a
-      // numeric reader would quietly treat as zero.
+      // numeric reader would quietly treat as zero. The flag travels with it so
+      // an "unlimited" event is not mistaken for one with a missing budget.
       max_rounds: isUnlimitedRounds(plan.max_rounds) ? null : plan.max_rounds,
+      max_rounds_unlimited: isUnlimitedRounds(plan.max_rounds),
       actor: actor.id,
       ...(actor.display_actor
         ? { actor_display: actor.display_actor.name }
@@ -904,6 +911,9 @@ export class BoardStore {
           stage_category: c.stage_category,
           round: c.round,
           max_rounds: c.max_rounds,
+          // Same unlimited shape as the card detail and the events feed; a page
+          // of cards must not describe a budget differently from one card.
+          max_rounds_unlimited: Boolean(c.max_rounds_unlimited),
           rounds_remaining: c.rounds_remaining,
           last_verdict: c.last_verdict,
           head_sha: c.head_sha,

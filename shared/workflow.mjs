@@ -1,19 +1,19 @@
 // Data-driven workflow definition for board cards.
 // Stages, labels, allowed transitions and the round budget live in the board
 // database and can be edited at runtime; nothing here is the only truth.
-import { fail } from "./contract.mjs";
+// The budget parser lives in contract.mjs because per-card edits validate with
+// it too; re-exported here so the definition modules keep one import site.
+import { fail, coerceRounds, isUnlimitedRounds } from "./contract.mjs";
+export {
+  UNLIMITED_ROUNDS,
+  isUnlimitedRounds,
+  coerceRounds,
+} from "./contract.mjs";
 
 export const WORKFLOW_VERSION = 1;
 // One max_rounds unit is a complete rework round-trip: a card is sent back for
 // changes and comes to review again. Five of them is the default budget.
 export const DEFAULT_ROUNDS = 5;
-// A budget that never fuses: the board may say "no limit" instead of a number.
-export const UNLIMITED_ROUNDS = "unlimited";
-export function isUnlimitedRounds(value) {
-  return (
-    typeof value === "string" && value.trim().toLowerCase() === UNLIMITED_ROUNDS
-  );
-}
 export const STAGE_KEY = /^[a-z][a-z0-9_]{0,39}$/;
 export const CATEGORIES = ["active", "halted", "terminal"];
 // strict   — the stage graph, the human gates and the round fuse are enforced.
@@ -207,23 +207,6 @@ const flag = (value, name, fallback = false) => {
   );
   return value;
 };
-export function coerceRounds(value, name = "max_rounds") {
-  if (value === undefined || value === null || value === "") return null;
-  if (isUnlimitedRounds(value)) return UNLIMITED_ROUNDS;
-  const n =
-    typeof value === "number"
-      ? value
-      : Number.parseInt(String(value).trim(), 10);
-  // Any positive integer is allowed; there is no upper cap, so a board that
-  // wants a very long leash does not have to reach for "unlimited".
-  fail(
-    Number.isSafeInteger(n) && n >= 1,
-    "invalid_max_rounds",
-    `${name} must be a positive integer, "${UNLIMITED_ROUNDS}" for no limit, or empty to inherit.`,
-  );
-  return n;
-}
-
 /** Validate and normalise a stage list. Throws BoardError with a readable reason. */
 export function validateStages(input) {
   fail(

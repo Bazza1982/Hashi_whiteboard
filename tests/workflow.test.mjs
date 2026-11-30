@@ -295,6 +295,78 @@ test("max_rounds resolves card over project over global", async (t) => {
   );
 });
 
+test("a card's own budget takes any positive integer or unlimited, in every read", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+
+  // A number far above the old 50 cap: the card may be looser than the board.
+  const long = await createWork(f, "workflow/card-budget", { max_rounds: 500 });
+  assert.equal(long.status, 200, JSON.stringify(long.body));
+  const longId = long.body.card.id;
+  assert.equal(long.body.card.max_rounds, 500);
+  assert.equal(long.body.card.max_rounds_unlimited, false);
+  assert.equal(long.body.card.max_rounds_own, 500);
+  assert.equal(long.body.card.max_rounds_own_unlimited, false);
+
+  assert.equal((await patch(f, longId, ADMIN, { stage: "claimed" })).status, 200);
+  const finiteEvent = (
+    await f.call(`/api/workflow/events?card_id=${longId}`)
+  ).body.events.at(-1);
+  assert.equal(finiteEvent.max_rounds, 500);
+  assert.equal(finiteEvent.max_rounds_unlimited, false);
+
+  // The same word the board definition accepts, on the card itself.
+  const noFuse = await createWork(f, "workflow/card-no-fuse", {
+    max_rounds: "unlimited",
+  });
+  assert.equal(noFuse.status, 200, JSON.stringify(noFuse.body));
+  const id = noFuse.body.card.id;
+  assert.equal(noFuse.body.card.max_rounds, null);
+  assert.equal(noFuse.body.card.max_rounds_unlimited, true);
+  assert.equal(noFuse.body.card.max_rounds_own_unlimited, true);
+  assert.equal(noFuse.body.card.rounds_remaining, null);
+
+  assert.equal((await patch(f, id, ADMIN, { stage: "claimed" })).status, 200);
+  const unlimitedEvent = (
+    await f.call(`/api/workflow/events?card_id=${id}`)
+  ).body.events.at(-1);
+  assert.equal(unlimitedEvent.max_rounds, null);
+  assert.equal(unlimitedEvent.max_rounds_unlimited, true);
+
+  // The directory page and the snapshot must not describe that budget
+  // differently from the card detail.
+  const listed = (
+    await f.call("/api/cards?work_key=workflow/card-no-fuse")
+  ).body.cards.find((c) => c.id === id);
+  assert.equal(listed.max_rounds, null);
+  assert.equal(listed.max_rounds_unlimited, true);
+  assert.equal(listed.rounds_remaining, null);
+  const onBoard = (await f.call("/api/board")).body.cards.find(
+    (c) => c.id === id,
+  );
+  assert.equal(onBoard.max_rounds_unlimited, true);
+
+  // Saving the card again keeps its own "no limit": the numeric override
+  // field cannot carry the word, so the flag has to survive the round-trip.
+  const edited = await patch(f, id, ADMIN, { body: "no fuse, still" });
+  assert.equal(edited.status, 200, JSON.stringify(edited.body));
+  assert.equal(edited.body.card.max_rounds_unlimited, true);
+  assert.equal(edited.body.card.max_rounds_own_unlimited, true);
+
+  // Empty still inherits, and a budget nobody can use is still refused.
+  const inherit = await createWork(f, "workflow/card-inherit", {
+    max_rounds: "",
+  });
+  assert.equal(inherit.status, 200, JSON.stringify(inherit.body));
+  assert.equal(inherit.body.card.max_rounds, 5);
+  assert.equal(inherit.body.card.max_rounds_own, null);
+  assert.equal(inherit.body.card.max_rounds_own_unlimited, false);
+
+  const zero = await createWork(f, "workflow/card-zero", { max_rounds: 0 });
+  assert.equal(zero.status, 400);
+  assert.equal(zero.body.error.code, "invalid_max_rounds");
+});
+
 test("a human gate stops agents from promoting merged or deployed", async (t) => {
   const f = await fixture();
   t.after(() => f.close());

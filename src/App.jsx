@@ -63,9 +63,14 @@ const blank = {
 };
 const fieldValue = (card, key) =>
   // The round budget field edits the card's own override, so it must show the
-  // override — not the inherited total that the card carries for display.
+  // override — not the inherited total that the card carries for display. The
+  // numeric override field is null for "no limit", so the flag restores the
+  // word; otherwise the form would quietly turn an unlimited card into an
+  // inheriting one the next time anything else on the card was saved.
   key === "max_rounds"
-    ? (card.max_rounds_own ?? "")
+    ? card.max_rounds_own_unlimited
+      ? "unlimited"
+      : (card.max_rounds_own ?? "")
     : (card[key] ?? (key === "announcement" ? false : ""));
 const messages = {
   unauthorized: "访问已过期，请重新登录。",
@@ -1634,14 +1639,27 @@ function Inspector({
                 当前第 {base.round || 1} 轮 / 上限{" "}
                 {/* The card's own override wins; otherwise the freshly read
                     project/global budget, so a hot edit reaches a detail panel
-                    that was opened before it. */}
-                {base.max_rounds_own ??
-                  workflow?.max_rounds ??
-                  base.max_rounds ??
-                  3}{" "}
-                {workflow?.mode === "flexible"
-                  ? "轮（仅供参考，不会熔断）。灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
-                  : "轮。退回重做消耗一轮，超出上限自动熔断为「已熔断」；只能按规定阶段推进。"}
+                    that was opened before it. An unlimited budget has no
+                    number, so it is spelled out instead of falling through to
+                    the project/global figure and looking inherited. */}
+                {base.max_rounds_unlimited ? (
+                  <>
+                    不限制（永不熔断）。
+                    {workflow?.mode === "flexible"
+                      ? "灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
+                      : "只能按规定阶段推进。"}
+                  </>
+                ) : (
+                  <>
+                    {base.max_rounds_own ??
+                      workflow?.max_rounds ??
+                      base.max_rounds ??
+                      3}{" "}
+                    {workflow?.mode === "flexible"
+                      ? "轮（仅供参考，不会熔断）。灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
+                      : "轮。退回重做消耗一轮，超出上限自动熔断为「已熔断」；只能按规定阶段推进。"}
+                  </>
+                )}
               </small>
             )}
             <Field
@@ -1718,12 +1736,15 @@ function Inspector({
                     </select>
                   </Field>
                   <Field
-                    label="本轮轮次上限（留空继承）"
-                    type="number"
-                    min="1"
-                    max="50"
+                    label="本轮轮次上限（留空继承，填 unlimited 不限制）"
+                    // A number input with an upper bound cannot express "unlimited"
+                    // and silently caps large values, so the budget stays a text
+                    // field and the server parses it exactly as the board does.
+                    type="text"
+                    inputMode="text"
                     value={form.max_rounds ?? ""}
                     onChange={change("max_rounds")}
+                    placeholder="例如 7、500 或 unlimited"
                   />
                   <Field
                     label="审阅提交 SHA"

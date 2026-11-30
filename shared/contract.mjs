@@ -54,6 +54,32 @@ export class BoardError extends Error {
 export function fail(condition, code, message, status = 400, details) {
   if (!condition) throw new BoardError(code, message, status, details);
 }
+// Round budgets are part of the card contract, so the per-card edit and the
+// board/project definition must share one parser. A budget is a positive
+// integer of any size, the literal "unlimited" for no fuse at all, or empty to
+// inherit the project/global budget.
+export const UNLIMITED_ROUNDS = "unlimited";
+export function isUnlimitedRounds(value) {
+  return (
+    typeof value === "string" && value.trim().toLowerCase() === UNLIMITED_ROUNDS
+  );
+}
+export function coerceRounds(value, name = "max_rounds") {
+  if (value === undefined || value === null || value === "") return null;
+  if (isUnlimitedRounds(value)) return UNLIMITED_ROUNDS;
+  const n =
+    typeof value === "number"
+      ? value
+      : Number.parseInt(String(value).trim(), 10);
+  // Any positive integer is allowed; there is no upper cap, so a board that
+  // wants a very long leash does not have to reach for "unlimited".
+  fail(
+    Number.isSafeInteger(n) && n >= 1,
+    "invalid_max_rounds",
+    `${name} must be a positive integer, "${UNLIMITED_ROUNDS}" for no limit, or empty to inherit.`,
+  );
+  return n;
+}
 export function text(value, name, max = 4000, required = false) {
   fail(typeof value === "string", "invalid_field", `${name} must be a string.`);
   const clean = value.trim();
@@ -206,18 +232,9 @@ export function cardContent(input, existing = null) {
       "Only work cards track pull requests.",
     );
   const inherited = (key) => input[key] ?? existing?.[key] ?? "";
-  const rounds = (() => {
-    const raw = inherited("max_rounds");
-    if (raw === "" || raw === null) return "";
-    const n =
-      typeof raw === "number" ? raw : Number.parseInt(String(raw).trim(), 10);
-    fail(
-      Number.isSafeInteger(n) && n >= 1 && n <= 50,
-      "invalid_max_rounds",
-      "max_rounds must be an integer between 1 and 50, or empty to inherit the project/global budget.",
-    );
-    return n;
-  })();
+  // Same parser as the board and project definitions, so a card can carry any
+  // positive budget or "unlimited", and an empty value still inherits.
+  const rounds = coerceRounds(inherited("max_rounds")) ?? "";
   const stage = text(inherited("stage"), "stage", 40);
   fail(
     !stage || /^[a-z][a-z0-9_]{0,39}$/.test(stage),
