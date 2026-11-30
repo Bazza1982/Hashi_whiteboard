@@ -103,7 +103,8 @@ const messages = {
   status_stage_conflict:
     "阶段与工作状态对不上：请只改阶段（状态会自动跟随），或只改工作状态（由它挑阶段）。",
   human_gate_required: "这个阶段需要人类在白板上放行，Agent 不能自行推进。",
-  invalid_max_rounds: "轮次上限请填 1–50 的整数，留空表示继承。",
+  invalid_max_rounds:
+    "轮次上限请填任意正整数，或填 unlimited 表示不限制，留空表示继承。",
   invalid_head_sha: "请填写 7–64 位的提交 SHA。",
   invalid_verdict: "评审结论不在允许范围内。",
   admin_required: "只有白板主人可以修改工作流定义。",
@@ -680,8 +681,21 @@ function Board({ actor, access, onSignIn, onLogout }) {
         <button onClick={() => setDialog("guide")}>使用说明</button>
         <button onClick={() => setDialog("access")}>Agent 接入</button>
         <button onClick={() => setDialog("workflow")}>工作流设置</button>
-        <span className="identity">
-          {sharedEdit ? "局域网共享 · 全员可编辑" : actor.name}
+        <span
+          className="identity"
+          title={
+            access?.free
+              ? "绝对自由模式：能打开本页面的客户端都可以改工作流定义、关人工放行、改轮次、管身份；不校验密钥，也不受允许网段限制。"
+              : access?.mode === "lan"
+                ? "局域网模式：局域网内的客户端无需密钥即可读写卡片；工作流定义在严格模式下仍只有白板主人能改。"
+                : "密钥模式：所有读写都需要密钥。"
+          }
+        >
+          {access?.free
+            ? "绝对自由模式 · 无密钥无限制"
+            : sharedEdit
+              ? "局域网共享 · 全员可编辑"
+              : actor.name}
         </span>
         <button
           className="quiet"
@@ -1167,6 +1181,7 @@ function Board({ actor, access, onSignIn, onLogout }) {
       {dialog === "workflow" && (
         <WorkflowDialog
           sharedEdit={sharedEdit}
+          access={access}
           onSaved={refresh}
           onClose={() => setDialog("")}
         />
@@ -1940,13 +1955,16 @@ function AdminDialog({ onClose, onSignIn }) {
 // data/admin-key.txt to keep the stages, the gates and the round budget
 // truthful. It edits the global definition only: a project override reskins
 // stages for one project and stays an API-level tool.
-function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
+function WorkflowDialog({ sharedEdit, access, onSaved, onClose }) {
   const [workflow, setWorkflow] = useState(null),
     [mode, setMode] = useState("strict"),
     [rounds, setRounds] = useState("5"),
     [stages, setStages] = useState([]),
     [error, setError] = useState(""),
     [notice, setNotice] = useState(""),
+    // Switching workflow mode changes how every card on the board is treated,
+    // so it never rides along silently with an ordinary save.
+    [modeConfirm, setModeConfirm] = useState(false),
     [busy, setBusy] = useState(false);
   useEffect(() => {
     api("/api/workflow")
@@ -1973,12 +1991,16 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
         body: {
           expected_version: workflow.version,
           mode,
-          max_rounds: Number(rounds),
+          max_rounds:
+            rounds.trim().toLowerCase() === "unlimited"
+              ? "unlimited"
+              : Number(rounds),
           stages,
         },
       });
       setWorkflow(saved.workflow);
       setMode(saved.workflow.mode);
+      setModeConfirm(false);
       setRounds(String(saved.workflow.max_rounds));
       setStages(saved.workflow.stages.map((stage) => ({ ...stage })));
       setNotice(`已保存，工作流版本 ${saved.version}。`);
@@ -2002,7 +2024,13 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
       ) : (
         <form onSubmit={save}>
           <Field label="工作流模式">
-            <select value={mode} onChange={(e) => setMode(e.target.value)}>
+            <select
+              value={mode}
+              onChange={(e) => {
+                setMode(e.target.value);
+                setModeConfirm(false);
+              }}
+            >
               <option value="flexible">
                 flexible · 灵活：阶段只作记录，不拦任何移动
               </option>
@@ -2013,16 +2041,14 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
           </Field>
           <Field
             label="轮次上限（完整返工往返）"
-            type="number"
-            min="1"
-            max="50"
             value={rounds}
             onChange={(e) => setRounds(e.target.value)}
             required
           />
           <p className="muted">
             1 个单位是一次完整往返：打回整改、重新送审。 填 5 就是允许连续 5
-            次打回仍然可以再改，第 6 次才熔断。
+            次打回仍然可以再改，第 6 次才熔断；任意正整数都可以。 填
+            <code>unlimited</code> 表示完全不限制轮次，永不熔断。
           </p>
           <table className="workflow-stages">
             <thead>
@@ -2082,19 +2108,40 @@ function WorkflowDialog({ sharedEdit, onSaved, onClose }) {
             deployed 的人工放行，合并（merged）不必拦。
           </p>
           <p className="muted">
-            {sharedEdit
-              ? mode === "flexible"
-                ? "局域网共享 + 灵活模式：不需要管理员登录就能保存。"
-                : "严格模式下只有白板主人（管理员密钥）可以保存，包括切换模式。"
-              : "当前是密钥模式：只有白板主人可以保存这些设置。"}
+            {access?.free
+              ? "绝对自由模式：能打开本页面的客户端都能保存这些设置，不受工程模式限制，也不受允许网段限制。"
+              : sharedEdit
+                ? mode === "flexible"
+                  ? "局域网共享 + 灵活模式：不需要管理员登录就能保存。"
+                  : "严格模式下只有白板主人（管理员密钥）可以保存，包括切换模式。"
+                : "当前是密钥模式：只有白板主人可以保存这些设置。"}
           </p>
+          {workflow && mode !== workflow.mode ? (
+            <label className="muted mode-confirm">
+              <input
+                type="checkbox"
+                checked={modeConfirm}
+                onChange={(e) => setModeConfirm(e.target.checked)}
+              />
+              我确认把工作流从 {workflow.mode} 切换为 {mode}：
+              {mode === "flexible"
+                ? "之后任何阶段都能互相移动，不再有人工放行和轮次熔断。"
+                : "之后按流转图、人工放行和轮次熔断执行，被拒的移动不会生效。"}
+            </label>
+          ) : null}
           {error && (
             <p className="error" role="alert">
               {error}
             </p>
           )}
           {notice && <p className="notice">{notice}</p>}
-          <button className="primary" type="submit" disabled={busy}>
+          <button
+            className="primary"
+            type="submit"
+            disabled={
+              busy || (workflow && mode !== workflow.mode && !modeConfirm)
+            }
+          >
             {busy ? "保存中…" : "保存设置"}
           </button>
         </form>

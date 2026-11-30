@@ -25,6 +25,8 @@ import {
   defaultStageForStatus,
   stageCarryingStatus,
   fuseTarget,
+  isUnlimitedRounds,
+  UNLIMITED_ROUNDS,
 } from "../shared/workflow.mjs";
 
 export const hash = (value) => createHash("sha256").update(value).digest("hex");
@@ -82,8 +84,15 @@ function applyUpdatedBy(card, actor, patch = {}) {
   return next;
 }
 export class BoardStore {
-  constructor(directory, adminKey, { sharedEdit = false } = {}) {
+  constructor(
+    directory,
+    adminKey,
+    { sharedEdit = false, freeMode = false } = {},
+  ) {
     this.sharedEdit = sharedEdit;
+    // free mode = unrestricted: every client that can open the board is a
+    // board administrator, including definition edits and actor management.
+    this.freeMode = freeMode;
     mkdirSync(directory, { recursive: true, mode: 0o700 });
     this.db = new DatabaseSync(path.join(directory, "whiteboard.sqlite"));
     this.db
@@ -179,6 +188,7 @@ export class BoardStore {
   /** A positive round budget, or null when the value means "inherit". */
   roundBudget(value) {
     if (value === undefined || value === null || value === "") return null;
+    if (isUnlimitedRounds(value)) return UNLIMITED_ROUNDS;
     const n =
       typeof value === "number"
         ? value
@@ -230,6 +240,11 @@ export class BoardStore {
     const round =
       Number.isSafeInteger(card.round) && card.round >= 1 ? card.round : 1;
     const maxRounds = this.effectiveMaxRounds(card, workflow);
+    // A board may carry no budget at all. `max_rounds: null` plus
+    // `max_rounds_unlimited: true` says that plainly, instead of leaking
+    // Infinity (which JSON turns into null and readers mistake for a bug).
+    const unlimited = isUnlimitedRounds(maxRounds);
+    const own = this.roundBudget(card.max_rounds);
     return {
       ...card,
       stage: key,
@@ -240,16 +255,17 @@ export class BoardStore {
       // Readers can tell whether the stage is enforced or a label only.
       workflow_mode: workflow.mode || "strict",
       round,
-      max_rounds: maxRounds,
+      max_rounds: unlimited ? null : maxRounds,
+      max_rounds_unlimited: unlimited,
       // The card's own override, or null when it inherits. A reader that has a
       // fresher project/global budget can resolve the number itself instead of
       // reusing a value that was resolved when its snapshot was taken.
-      max_rounds_own: this.roundBudget(card.max_rounds),
+      max_rounds_own: own === UNLIMITED_ROUNDS ? null : own,
       // `round` counts the card's first standing as 1, so the rework round-trips
       // already spent are `round - 1`. Reporting `maxRounds - round` would show
       // one budget unit already gone before any rework happened, and HAL reads
       // the same numbers, so both sides must count complete round-trips.
-      rounds_remaining: Math.max(0, maxRounds - (round - 1)),
+      rounds_remaining: unlimited ? null : Math.max(0, maxRounds - (round - 1)),
     };
   }
   /**
@@ -263,6 +279,9 @@ export class BoardStore {
    * a flexible board in order or tighten it, never ungate a strict one.
    */
   mayEditWorkflow(actor, mode) {
+    // free mode removes the identity requirement outright: the definition is
+    // editable by whoever can reach the board, in either workflow mode.
+    if (this.freeMode) return true;
     if (actor.role === "human") return true;
     return this.sharedEdit && mode === "flexible";
   }
@@ -521,6 +540,7 @@ export class BoardStore {
     const roundTripsSpent = nextRound - 1;
     if (
       !flexible &&
+      !isUnlimitedRounds(maxRounds) &&
       !leavingHalt &&
       target.counts_round &&
       roundTripsSpent > maxRounds
@@ -584,7 +604,9 @@ export class BoardStore {
       // unenforced change, and the feed says so instead of implying a gate.
       mode: plan.mode || "strict",
       round: card.round,
-      max_rounds: plan.max_rounds,
+      // Same shape as the card: no budget reads as null, never as a string a
+      // numeric reader would quietly treat as zero.
+      max_rounds: isUnlimitedRounds(plan.max_rounds) ? null : plan.max_rounds,
       actor: actor.id,
       ...(actor.display_actor
         ? { actor_display: actor.display_actor.name }
@@ -1466,7 +1488,7 @@ export class BoardStore {
   }
   createActor(actor, data) {
     fail(
-      actor.role === "human",
+      actor.role === "human" || this.freeMode,
       "admin_required",
       "Only the human owner can register an actor.",
       403,
@@ -1497,7 +1519,7 @@ export class BoardStore {
   }
   revokeActor(actor, id) {
     fail(
-      actor.role === "human",
+      actor.role === "human" || this.freeMode,
       "admin_required",
       "Only the human owner can revoke an actor.",
       403,

@@ -7,6 +7,13 @@ export const WORKFLOW_VERSION = 1;
 // One max_rounds unit is a complete rework round-trip: a card is sent back for
 // changes and comes to review again. Five of them is the default budget.
 export const DEFAULT_ROUNDS = 5;
+// A budget that never fuses: the board may say "no limit" instead of a number.
+export const UNLIMITED_ROUNDS = "unlimited";
+export function isUnlimitedRounds(value) {
+  return (
+    typeof value === "string" && value.trim().toLowerCase() === UNLIMITED_ROUNDS
+  );
+}
 export const STAGE_KEY = /^[a-z][a-z0-9_]{0,39}$/;
 export const CATEGORIES = ["active", "halted", "terminal"];
 // strict   — the stage graph, the human gates and the round fuse are enforced.
@@ -202,14 +209,17 @@ const flag = (value, name, fallback = false) => {
 };
 export function coerceRounds(value, name = "max_rounds") {
   if (value === undefined || value === null || value === "") return null;
+  if (isUnlimitedRounds(value)) return UNLIMITED_ROUNDS;
   const n =
     typeof value === "number"
       ? value
       : Number.parseInt(String(value).trim(), 10);
+  // Any positive integer is allowed; there is no upper cap, so a board that
+  // wants a very long leash does not have to reach for "unlimited".
   fail(
-    Number.isSafeInteger(n) && n >= 1 && n <= 50,
+    Number.isSafeInteger(n) && n >= 1,
     "invalid_max_rounds",
-    `${name} must be an integer between 1 and 50, or empty to inherit.`,
+    `${name} must be a positive integer, "${UNLIMITED_ROUNDS}" for no limit, or empty to inherit.`,
   );
   return n;
 }
