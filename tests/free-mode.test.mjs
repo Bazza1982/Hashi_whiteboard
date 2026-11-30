@@ -230,3 +230,70 @@ test("max_rounds takes any positive integer and an unlimited budget", async (t) 
   assert.equal(final.body.card.max_rounds_unlimited, true);
   assert.equal(final.body.card.blocker || "", "");
 });
+
+test("a budget is read whole: decimals and exponents are refused, not truncated", async (t) => {
+  const f = await fixture({ accessMode: "free" });
+  t.after(() => f.close());
+
+  // The board definition goes through the same parser, so a typo must not be
+  // turned into a smaller number there either.
+  for (const bad of ["500.5", "1e3", "7abc", "3,5"]) {
+    const current = await f.call("/api/workflow", { token: null });
+    const refused = await putWorkflow(f, null, {
+      expected_version: current.body.workflow.version,
+      max_rounds: bad,
+    });
+    assert.equal(refused.status, 400, `workflow ${bad}`);
+    assert.equal(refused.body.error.code, "invalid_max_rounds", bad);
+  }
+  const numeric = await f.call("/api/workflow", { token: null });
+  const decimalNumber = await putWorkflow(f, null, {
+    expected_version: numeric.body.workflow.version,
+    max_rounds: 500.5,
+  });
+  assert.equal(decimalNumber.status, 400);
+  assert.equal(decimalNumber.body.error.code, "invalid_max_rounds");
+
+  const padded = await putWorkflow(f, null, {
+    expected_version: numeric.body.workflow.version,
+    max_rounds: " 42 ",
+  });
+  assert.equal(padded.status, 200, JSON.stringify(padded.body));
+  assert.equal(padded.body.workflow.max_rounds, 42);
+
+  const created = await f.call("/api/cards", {
+    token: null,
+    method: "POST",
+    key: randomUUID(),
+    body: await f.work("free/whole-budget", { body: "whole numbers only" }),
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  const id = created.body.card.id;
+
+  for (const bad of ["500.5", "1e3", "0", "-2", "unlimited rounds"]) {
+    const refused = await patch(f, id, null, { max_rounds: bad });
+    assert.equal(refused.status, 400, `card ${bad}`);
+    assert.equal(refused.body.error.code, "invalid_max_rounds", bad);
+    // A refused edit must leave the stored budget alone rather than saving the
+    // number `parseInt` would have produced ("500.5" -> 500, "1e3" -> 1).
+    const card = await f.call(`/api/cards/${id}`, { token: null });
+    assert.equal(card.body.card.max_rounds_own, null, bad);
+  }
+
+  const whole = await patch(f, id, null, { max_rounds: "500" });
+  assert.equal(whole.status, 200, JSON.stringify(whole.body));
+  assert.equal(whole.body.card.max_rounds_own, 500);
+  assert.equal(whole.body.card.max_rounds, 500);
+
+  const unlimited = await patch(f, id, null, { max_rounds: " Unlimited " });
+  assert.equal(unlimited.status, 200, JSON.stringify(unlimited.body));
+  assert.equal(unlimited.body.card.max_rounds_own_unlimited, true);
+  assert.equal(unlimited.body.card.max_rounds_unlimited, true);
+
+  // Empty still means "inherit the board budget", not "no limit" and not zero.
+  const inherited = await patch(f, id, null, { max_rounds: "" });
+  assert.equal(inherited.status, 200, JSON.stringify(inherited.body));
+  assert.equal(inherited.body.card.max_rounds_own, null);
+  assert.equal(inherited.body.card.max_rounds_own_unlimited, false);
+  assert.equal(inherited.body.card.max_rounds, 42);
+});

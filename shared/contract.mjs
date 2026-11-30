@@ -65,18 +65,26 @@ export function isUnlimitedRounds(value) {
   );
 }
 export function coerceRounds(value, name = "max_rounds") {
-  if (value === undefined || value === null || value === "") return null;
-  if (isUnlimitedRounds(value)) return UNLIMITED_ROUNDS;
-  const n =
-    typeof value === "number"
-      ? value
-      : Number.parseInt(String(value).trim(), 10);
+  if (value === undefined || value === null) return null;
+  // A string must be a whole value on its own. `parseInt` would read "500.5" as
+  // 500 and "1e3" as 1, so a typo would be stored as a different — usually
+  // smaller — budget, and a strict board would fuse the card before the owner
+  // expected. Numbers arrive from JSON clients and take the same range check.
+  if (typeof value === "string") {
+    const raw = value.trim();
+    if (!raw) return null;
+    if (raw.toLowerCase() === UNLIMITED_ROUNDS) return UNLIMITED_ROUNDS;
+    return checkRounds(/^[0-9]+$/.test(raw) ? Number(raw) : NaN, name);
+  }
+  return checkRounds(typeof value === "number" ? value : NaN, name);
+}
+function checkRounds(n, name) {
   // Any positive integer is allowed; there is no upper cap, so a board that
   // wants a very long leash does not have to reach for "unlimited".
   fail(
     Number.isSafeInteger(n) && n >= 1,
     "invalid_max_rounds",
-    `${name} must be a positive integer, "${UNLIMITED_ROUNDS}" for no limit, or empty to inherit.`,
+    `${name} must be a whole positive integer, "${UNLIMITED_ROUNDS}" for no limit, or empty to inherit.`,
   );
   return n;
 }

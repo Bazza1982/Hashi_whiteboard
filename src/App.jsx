@@ -72,6 +72,21 @@ const fieldValue = (card, key) =>
       ? "unlimited"
       : (card.max_rounds_own ?? "")
     : (card[key] ?? (key === "announcement" ? false : ""));
+const isUnlimitedRoundsValue = (value) =>
+  typeof value === "string" && value.trim().toLowerCase() === "unlimited";
+// Mirrors the server's budget contract: a whole positive integer, the word
+// "unlimited", or empty to inherit. Validating the whole input here is the
+// point — sending "500.5" and letting the server read it as 500 would save a
+// budget the user never asked for.
+const roundsProblem = (value, allowEmpty = true) => {
+  const raw = String(value ?? "").trim();
+  if (!raw) return allowEmpty ? "" : "请填写轮次上限（正整数或 unlimited）。";
+  if (raw.toLowerCase() === "unlimited") return "";
+  const n = /^[0-9]+$/.test(raw) ? Number(raw) : NaN;
+  return Number.isSafeInteger(n) && n >= 1
+    ? ""
+    : "轮次上限只能是正整数、unlimited，或留空继承。";
+};
 const messages = {
   unauthorized: "访问已过期，请重新登录。",
   owner_mismatch: "这张卡片属于其他 Agent。您可以留言，或请负责人交接。",
@@ -1462,6 +1477,37 @@ function Inspector({
         <p role={error ? "alert" : undefined}>{error || "正在读取…"}</p>
       </aside>
     );
+  // Only the card's own override pins its budget. An inheriting card must show
+  // the figure from the freshest project/global definition: the snapshot's
+  // resolved value was computed when this panel opened, so a board or project
+  // edit received since then would leave the panel claiming "never fuses"
+  // while the server already enforces a real budget. The snapshot is only the
+  // fallback until that definition arrives.
+  const ownRounds =
+    Number.isSafeInteger(base.max_rounds_own) && base.max_rounds_own >= 1
+      ? base.max_rounds_own
+      : null;
+  const inheritedRounds = workflow ? workflow.max_rounds : undefined;
+  const budget = base.max_rounds_own_unlimited
+    ? { unlimited: true, rounds: null }
+    : ownRounds !== null
+      ? { unlimited: false, rounds: ownRounds }
+      : inheritedRounds !== undefined
+        ? isUnlimitedRoundsValue(inheritedRounds)
+          ? { unlimited: true, rounds: null }
+          : {
+              unlimited: false,
+              rounds: Number.isSafeInteger(inheritedRounds)
+                ? inheritedRounds
+                : (base.max_rounds ?? 3),
+            }
+        : {
+            unlimited: base.max_rounds_unlimited === true,
+            rounds: base.max_rounds ?? 3,
+          };
+  // The save path must refuse a typo instead of letting the server coerce it
+  // into another budget, so every budget input shares one check.
+  const roundsProblemHere = roundsProblem(form.max_rounds);
   const canWrite =
       sharedEdit || actor.role === "human" || base.owner_id === actor.id,
     conflict = Boolean(latest && latest.revision !== base.revision);
@@ -1551,6 +1597,10 @@ function Inspector({
         <form
           onSubmit={(e) => {
             e.preventDefault();
+            if (roundsProblemHere) {
+              setError(roundsProblemHere);
+              return;
+            }
             const changes = Object.fromEntries(
               CARD_FIELDS.filter((k) => form[k] !== fieldValue(base, k)).map(
                 (k) => [k, form[k]],
@@ -1637,12 +1687,11 @@ function Inspector({
             {base.kind === "work" && (
               <small className="muted">
                 当前第 {base.round || 1} 轮 / 上限{" "}
-                {/* The card's own override wins; otherwise the freshly read
-                    project/global budget, so a hot edit reaches a detail panel
-                    that was opened before it. An unlimited budget has no
-                    number, so it is spelled out instead of falling through to
-                    the project/global figure and looking inherited. */}
-                {base.max_rounds_unlimited ? (
+                {/* `budget` above already merged the card's own override with
+                    the freshest definition, so an unlimited card and an
+                    inheriting card whose board just became unlimited both read
+                    plainly here. */}
+                {budget.unlimited ? (
                   <>
                     不限制（永不熔断）。
                     {workflow?.mode === "flexible"
@@ -1651,10 +1700,7 @@ function Inspector({
                   </>
                 ) : (
                   <>
-                    {base.max_rounds_own ??
-                      workflow?.max_rounds ??
-                      base.max_rounds ??
-                      3}{" "}
+                    {budget.rounds}{" "}
                     {workflow?.mode === "flexible"
                       ? "轮（仅供参考，不会熔断）。灵活模式：任何阶段都能自由前进、后退或跳跃，不设审批，阶段只用于显示状态。"
                       : "轮。退回重做消耗一轮，超出上限自动熔断为「已熔断」；只能按规定阶段推进。"}
@@ -1745,7 +1791,13 @@ function Inspector({
                     value={form.max_rounds ?? ""}
                     onChange={change("max_rounds")}
                     placeholder="例如 7、500 或 unlimited"
+                    aria-invalid={roundsProblemHere ? "true" : undefined}
                   />
+                  {roundsProblemHere && (
+                    <p className="notice" role="alert">
+                      {roundsProblemHere}
+                    </p>
+                  )}
                   <Field
                     label="审阅提交 SHA"
                     value={form.head_sha ?? ""}
@@ -1782,7 +1834,11 @@ function Inspector({
                 </details>
               </>
             )}
-            <button className="primary" type="submit" disabled={saving}>
+            <button
+              className="primary"
+              type="submit"
+              disabled={saving || Boolean(roundsProblemHere)}
+            >
               {saving ? "正在保存…" : "保存内容"}
             </button>
           </fieldset>
@@ -2003,6 +2059,14 @@ function WorkflowDialog({ sharedEdit, access, onSaved, onClose }) {
     );
   const save = async (event) => {
     event.preventDefault();
+    // The board definition needs a budget, and a typo must be refused here
+    // rather than converted into a different number by the server.
+    const problem = roundsProblem(rounds, false);
+    if (problem) {
+      setNotice("");
+      setError(problem);
+      return;
+    }
     setBusy(true);
     setError("");
     setNotice("");
@@ -2015,7 +2079,7 @@ function WorkflowDialog({ sharedEdit, access, onSaved, onClose }) {
           max_rounds:
             rounds.trim().toLowerCase() === "unlimited"
               ? "unlimited"
-              : Number(rounds),
+              : Number(rounds.trim()),
           stages,
         },
       });
@@ -2064,8 +2128,14 @@ function WorkflowDialog({ sharedEdit, access, onSaved, onClose }) {
             label="轮次上限（完整返工往返）"
             value={rounds}
             onChange={(e) => setRounds(e.target.value)}
+            aria-invalid={roundsProblem(rounds, false) ? "true" : undefined}
             required
           />
+          {roundsProblem(rounds, false) && (
+            <p className="notice" role="alert">
+              {roundsProblem(rounds, false)}
+            </p>
+          )}
           <p className="muted">
             1 个单位是一次完整往返：打回整改、重新送审。 填 5 就是允许连续 5
             次打回仍然可以再改，第 6 次才熔断；任意正整数都可以。 填
@@ -2160,7 +2230,9 @@ function WorkflowDialog({ sharedEdit, access, onSaved, onClose }) {
             className="primary"
             type="submit"
             disabled={
-              busy || (workflow && mode !== workflow.mode && !modeConfirm)
+              busy ||
+              Boolean(roundsProblem(rounds, false)) ||
+              (workflow && mode !== workflow.mode && !modeConfirm)
             }
           >
             {busy ? "保存中…" : "保存设置"}
