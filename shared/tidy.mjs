@@ -64,6 +64,13 @@ export function tidyProjects(cards, edges, measurements = []) {
         .sort(sortCards);
       const childIds = new Set(children.map((c) => c.id));
       for (const c of children) grouped.add(c.id);
+      // The planner's per-column neighbour alignment runs after the first sort
+      // and used to shuffle a P3 above a P0 in the same dependency column. The
+      // rank is handed over so urgency survives that pass too.
+      const rank = new Map(
+        children.map((c) => [String(c.id), priorityRank(c.priority)]),
+      );
+      const rankOf = (id) => rank.get(String(id));
       const plan = computeTidyLayoutPlan(
         children.map((c, index) => ({
           id: c.id,
@@ -81,6 +88,7 @@ export function tidyProjects(cards, edges, measurements = []) {
           )
           .map((e) => ({ ...e, relation: "depends_on" })),
         {
+          nodeRank: rankOf,
           origin: { x: 0, y: 0 },
           rowGap: 80,
           columnGap: 368,

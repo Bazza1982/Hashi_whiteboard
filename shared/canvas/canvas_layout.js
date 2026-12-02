@@ -71,9 +71,19 @@ function orderedRows(columns, orderedColumns) {
   return order;
 }
 
-function sortColumnByNeighbours(nodes, neighbours, order) {
+function sortColumnByNeighbours(nodes, neighbours, order, rankOf) {
   const stable = new Map(nodes.map((node, index) => [String(node.id), index]));
+  // An explicit rank (the board's priority) outranks neighbour alignment: two
+  // cards side by side in the same dependency column keep the urgency order the
+  // reader sees in the list. Neighbour order only decides between equal ranks,
+  // so dependency columns and their alignment still hold.
+  const rank = (node) => (rankOf ? rankOf(String(node.id)) : undefined);
   nodes.sort((left, right) => {
+    const leftRank = rank(left);
+    const rightRank = rank(right);
+    if (Number.isFinite(leftRank) && Number.isFinite(rightRank) && leftRank !== rightRank) {
+      return leftRank - rightRank;
+    }
     const leftScore = averageNeighbourOrder(left.id, neighbours, order);
     const rightScore = averageNeighbourOrder(right.id, neighbours, order);
     if (leftScore !== null && rightScore !== null && Math.abs(leftScore - rightScore) > 0.001) {
@@ -89,6 +99,7 @@ function layoutLayered(nodes, edges, {
   annotationLane = false,
   columnGap = DEFAULT_COLUMN_GAP,
   direction = 'left_to_right',
+  nodeRank = null,
   origin = DEFAULT_ORIGIN,
   rowGap = DEFAULT_ROW_GAP,
 } = {}) {
@@ -159,12 +170,12 @@ function layoutLayered(nodes, edges, {
   for (let sweep = 0; sweep < 3; sweep += 1) {
     let order = orderedRows(columns, orderedColumns);
     for (const column of orderedColumns.slice(1)) {
-      sortColumnByNeighbours(columns.get(column), predecessors, order);
+      sortColumnByNeighbours(columns.get(column), predecessors, order, nodeRank);
       order = orderedRows(columns, orderedColumns);
     }
     order = orderedRows(columns, orderedColumns);
     for (const column of orderedColumns.slice(0, -1).toReversed()) {
-      sortColumnByNeighbours(columns.get(column), outgoing, order);
+      sortColumnByNeighbours(columns.get(column), outgoing, order, nodeRank);
       order = orderedRows(columns, orderedColumns);
     }
   }
@@ -489,6 +500,7 @@ export function computeTidyLayoutPlan(nodes, edges, options = {}) {
       annotationLane: true,
       columnGap: options.columnGap,
       direction: options.direction,
+      nodeRank: options.nodeRank,
       origin: { x: GROUP_INSET.left, y: GROUP_INSET.top },
       rowGap: options.rowGap,
     });
@@ -527,6 +539,7 @@ export function computeTidyLayoutPlan(nodes, edges, options = {}) {
     {
       columnGap: options.columnGap,
       direction: options.direction,
+      nodeRank: options.nodeRank,
       origin: options.origin,
       rowGap: options.rowGap,
     },

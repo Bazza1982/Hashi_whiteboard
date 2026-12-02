@@ -224,3 +224,82 @@ test("arranging a topic puts priority above state and keeps state as the tie-bre
     "equal priority still orders by state",
   );
 });
+
+// The canvas planner lays a dependency column out twice: the first pass is the
+// priority order, the second aligns each card with its neighbours. That second
+// pass used to win, so a P3 whose prerequisite happened to sit first landed
+// above a P0 whose prerequisite sat second — the canvas contradicted the list
+// again, one layer deeper than the first fix.
+test("a dependency column keeps priority above neighbour alignment", async (t) => {
+  const f = await fixture({ accessMode: "lan" });
+  t.after(() => f.close());
+  const make = async (key, extra) =>
+    (
+      await f.call("/api/cards", {
+        method: "POST",
+        body: await f.work(key, { project: "acceptance", ...extra }),
+      })
+    ).body.card;
+  const depend = async (source, target) => {
+    const r = await f.call("/api/edges", {
+      method: "POST",
+      body: {
+        source: source.id,
+        target: target.id,
+        relation: "depends_on",
+        label: "needs",
+      },
+    });
+    assert.equal(r.status, 200, JSON.stringify(r.body));
+  };
+  // First column, in the order the first sort produces: P0 then P3.
+  const anchorUrgent = await make("priority/col-anchor-urgent", {
+    title: "Anchor urgent",
+    priority: "p0",
+    status: "planned",
+  });
+  const anchorLow = await make("priority/col-anchor-low", {
+    title: "Anchor low",
+    priority: "p3",
+    status: "planned",
+  });
+  // Second column: the P3 hangs off the prerequisite that sits first and the P0
+  // off the one that sits second, which is exactly what used to flip them.
+  const lowLater = await make("priority/col-later-low", {
+    title: "Later low",
+    priority: "p3",
+    status: "planned",
+  });
+  const urgentLater = await make("priority/col-later-urgent", {
+    title: "Later urgent",
+    priority: "p0",
+    status: "planned",
+  });
+  // depends_on reads "source depends on target", so the prerequisite is target.
+  await depend(lowLater, anchorUrgent);
+  await depend(urgentLater, anchorLow);
+
+  const snapshot = (await f.call("/api/board")).body;
+  const measurements = snapshot.cards.map((c) => ({
+    id: c.id,
+    width: 292,
+    height: c.kind === "topic" ? 220 : 520,
+  }));
+  const response = await f.call("/api/layout/tidy", {
+    method: "POST",
+    body: { expected_revision: snapshot.revision, measurements },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const after = (await f.call("/api/board")).body;
+  const at = (id) => after.cards.find((c) => c.id === id).position;
+
+  assert.ok(
+    at(urgentLater.id).y < at(lowLater.id).y,
+    "a P0 sits above a P3 in the same dependency column",
+  );
+  // Dependency columns themselves are untouched: both later cards sit to the
+  // right of their prerequisites, and next to each other.
+  assert.equal(at(urgentLater.id).x, at(lowLater.id).x);
+  assert.ok(at(lowLater.id).x > at(anchorUrgent.id).x);
+  assert.ok(at(urgentLater.id).x > at(anchorLow.id).x);
+});
