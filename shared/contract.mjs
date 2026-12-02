@@ -26,11 +26,63 @@ export const VERDICTS = [
   "request_changes",
   "blocked",
 ];
+// What kind of work a card reports. It is a label only: it never changes who
+// may read or write a card, and it carries no approval or budget of its own.
+// Values are stored as stable ASCII keys; the Chinese label is what the board
+// and the manual call them, and both are accepted on write.
+export const WORK_NATURES = [
+  { key: "development", label: "开发", label_en: "development" },
+  { key: "config", label: "配置", label_en: "configuration" },
+  { key: "inspection", label: "巡检", label_en: "inspection" },
+  { key: "maintenance", label: "维护", label_en: "maintenance" },
+  { key: "hotfix", label: "热修", label_en: "hotfix" },
+];
+export const WORK_NATURE_KEYS = WORK_NATURES.map((nature) => nature.key);
+// A card that never named one is development work. Cards that predate the
+// field are read through the same default and are never rewritten in bulk.
+export const DEFAULT_WORK_NATURE = "development";
+export function workNatureLabel(key) {
+  return WORK_NATURES.find((nature) => nature.key === key)?.label || "";
+}
+export function coerceWorkNature(value, name = "work_nature") {
+  if (value === undefined || value === null) return "";
+  fail(
+    typeof value === "string",
+    "invalid_work_nature",
+    `${name} must be a string: ${WORK_NATURE_KEYS.join(", ")} or the matching Chinese label.`,
+  );
+  const raw = value.trim();
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  if (WORK_NATURE_KEYS.includes(lower)) return lower;
+  const byLabel = WORK_NATURES.find(
+    (nature) => nature.label === raw || nature.label_en === lower,
+  );
+  fail(
+    Boolean(byLabel),
+    "invalid_work_nature",
+    `${name} must be one of ${WORK_NATURE_KEYS.join(", ")} (开发, 配置, 巡检, 维护, 热修).`,
+    400,
+    { allowed: WORK_NATURE_KEYS },
+  );
+  return byLabel.key;
+}
+// Reading is tolerant on purpose: a hand-edited or older document must still
+// be readable, and an unknown stored value falls back to the default instead of
+// making the whole card unreadable.
+export function readWorkNature(value) {
+  try {
+    return coerceWorkNature(value) || DEFAULT_WORK_NATURE;
+  } catch {
+    return DEFAULT_WORK_NATURE;
+  }
+}
 export const CARD_FIELDS = [
   "title",
   "body",
   "project",
   "status",
+  "work_nature",
   "next_step",
   "blocker",
   "repository",
@@ -157,6 +209,17 @@ export function cardContent(input, existing = null) {
       "Only work/topic cards have a work_key.",
     );
   for (const key of CONTENT_FIELDS) {
+    if (key === "work_nature") {
+      // An omitted or blank value stays omitted on the stored document: a card
+      // that predates the field is read as development without being rewritten
+      // just because someone edited its title. An explicit value is normalised
+      // to its key, so a Chinese label and its English key cannot drift apart.
+      const nature = coerceWorkNature(
+        input.work_nature ?? existing?.work_nature ?? "",
+      );
+      if (nature) out.work_nature = nature;
+      continue;
+    }
     if (key === "announcement") {
       out.announcement = input.announcement ?? existing?.announcement ?? false;
       fail(
@@ -348,6 +411,16 @@ export const GUIDE = {
     legacy:
       "Cards created before this feature have no stage. They stay readable: their stage is derived from status (planned→initial, in_progress→working, blocked→blocked, done→completed) and is only written once someone actually moves them.",
   },
+  work_nature: {
+    values: WORK_NATURES.map((nature) => ({
+      key: nature.key,
+      label: nature.label,
+      label_en: nature.label_en,
+    })),
+    default: DEFAULT_WORK_NATURE,
+    usage:
+      "work_nature records what kind of work a card reports: development, config, inspection, maintenance or hotfix. Send the key or its Chinese label (开发/配置/巡检/维护/热修); it is stored as the key and read back with work_nature_label. Omitting it means development and is not an error. Cards written before the field existed read as development and are never rewritten in bulk. It is a label only: it changes no permission, approval, gate, round budget or stage. Filter with GET /api/cards?work_nature=maintenance; the filter matches the stored meaning, so a card whose title has no prefix is still found.",
+  },
   merge_status: {
     not_applicable: "Not a PR task",
     not_opened: "No PR yet",
@@ -361,7 +434,7 @@ export const GUIDE = {
     self: "GET /api/me",
     snapshot: "GET /api/board?project=optional&compact=1",
     directory:
-      "GET /api/cards?project=optional&kind=optional&status=optional&work_key=optional&q=optional&limit=50&offset=0",
+      "GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&work_key=optional&q=optional&limit=50&offset=0",
     announcements: "GET /api/announcements",
     workflow: "GET /api/workflow?project=optional",
     workflow_update:

@@ -266,6 +266,7 @@ export function createApp({
         project: String(req.query.project || ""),
         kind: String(req.query.kind || ""),
         status: String(req.query.status || ""),
+        work_nature: String(req.query.work_nature || ""),
         work_key: String(req.query.work_key || ""),
         topic_id: String(req.query.topic_id || ""),
         instance: String(req.query.instance || ""),

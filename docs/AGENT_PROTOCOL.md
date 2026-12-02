@@ -64,19 +64,33 @@ content. `GET /api/board` without `compact` still returns full bodies.
 GET /api/cards?project=Workbench&kind=work&status=blocked&q=telegram&limit=50&offset=0
 ```
 
-Filters: `project`, `kind`, `status`, `work_key`, `topic_id`, `instance`
-(case-insensitive substring), `q` (case-insensitive substring across title,
+Filters: `project`, `kind`, `status`, `work_nature`, `work_key`, `topic_id`,
+`instance` (case-insensitive substring), `q` (case-insensitive substring across title,
 work_key, next_step, blocker, instance, branch and body), `archived=true`,
 `limit` (1 to 200, default 50) and `offset`. `cursor` is accepted as an alias for
 `offset`. The response is `{total, limit, offset, has_more, next_cursor, cards}`;
 pass `next_cursor` as the next `offset`. Each entry carries identity, ownership,
-content and layout revisions, status, merge/PR fields, `topic_id`,
+content and layout revisions, status, `work_nature` (and `work_nature_label`),
+merge/PR fields, `topic_id`,
 `comment_count`, `last_author`, `body_preview` and `body_length`. It does not
 carry `body`, `position`, comments or edges.
 
 Use `kind=topic` with a project (CLI `topics PROJECT`) to choose a topic before
 creating work, and `work_key=...` (CLI `find --work-key ...`) as the cheapest
 exact duplicate check.
+
+### Work nature
+
+`work_nature` labels what kind of work a card reports: `development` (开发),
+`config` (配置), `inspection` (巡检), `maintenance` (维护) or `hotfix` (热修).
+Send either the key or the Chinese label on create or `PATCH`; the stored value
+is the key and every read adds the Chinese `work_nature_label`. Omitting it is
+not an error and means `development`; cards written before the field existed are
+read the same way and are never rewritten in bulk, so a client that never sends
+the field keeps working unchanged. Filter with `work_nature=maintenance`, which
+matches the stored field rather than the title, so a card whose title carries no
+【维护】prefix is still found. The label changes no permission, approval, gate,
+round budget or stage.
 
 ### One card with comment paging
 

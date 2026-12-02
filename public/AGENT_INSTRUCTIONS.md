@@ -13,7 +13,7 @@
 **先读摘要，再读正文。** 白板可能很大：
 
 - `GET /api/board?compact=1`：正文置空，保留 `body_preview`（最近进展前 240 字）、`body_length`、`last_author`、`comment_count`；ID 和版本号与完整快照一致。
-- `GET /api/cards?project=...&kind=work&status=blocked&work_key=...&q=关键字&limit=50`：按项目、类型、状态、`work_key`、主题、实例、关键字筛选；返回 `total`、`has_more`、`next_cursor`，下一页把 `next_cursor` 作为 `offset`。
+- `GET /api/cards?project=...&kind=work&status=blocked&work_nature=maintenance&work_key=...&q=关键字&limit=50`：按项目、类型、状态、工作性质、`work_key`、主题、实例、关键字筛选；返回 `total`、`has_more`、`next_cursor`，下一页把 `next_cursor` 作为 `offset`。
 - `GET /api/cards/CARD_ID?comments_limit=20&comments_order=desc`：只看最近 20 条评论，附带 `total_comments` 与 `has_more`；上限 200。
 - CLI 简写：`snapshot`（紧凑）、`topics 项目`、`find --project ... --q ...`、`read CARD_ID --tail 10`、`patch CARD_ID 文件`、`note CARD_ID "评论文字"`。
 
@@ -28,6 +28,14 @@
    - `related`：不同主题间确有价值的参考关系，原因 4–160 字；每张卡最多 1 条。同主题已有归属，不补相关线。
 5. **同项目或同实例不是额外连线理由。** 实际实例填写 `instance` 字段，通过项目筛选或搜索找卡；不为了排版虚构依赖、不全员互连、不按时间顺序串起无关任务。
 6. **安全更新。** 每次写操作带唯一 `Idempotency-Key`（MCP/CLI 为 `operation_id`）；更新正文使用最新 `expected_revision`。冲突时重读、比较后再写，不只替换版本号。网络结果不确定时，仅重放同一请求和同一编号。不要修改位置来报告进度：人类点击“一键整理”即可，且可以撤销。
+
+## 工作性质（work_nature）
+
+每张卡有一个「工作性质」标签，取值五种：`development`（开发）、`config`（配置）、`inspection`（巡检）、`maintenance`（维护）、`hotfix`（热修）。开卡或 `PATCH /api/cards/:id` 时写 `changes.work_nature`，英文键或中文标签都可以，服务端统一存成键，读取时回显 `work_nature` 和中文的 `work_nature_label`。
+
+不写就不报错，按 `development` 处理；库里没有该字段的历史卡片读取时同样视为开发，不会被回填或批量改写。按类别筛选用 `GET /api/cards?work_nature=maintenance`（CLI：`find --work-nature maintenance`），匹配的是字段本身，与标题有没有【维护】前缀无关。
+
+这个字段只是标签：它不改变谁能读写，不新增审批、门禁或轮次预算，也不改变阶段定义。旧客户端不传它照常可用。
 
 ## 工作流阶段与两种模式
 
