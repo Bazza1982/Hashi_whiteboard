@@ -31,7 +31,30 @@
 
 ## 工作性质（work_nature）
 
-每张卡有一个「工作性质」标签，取值五种：`development`（开发）、`config`（配置）、`inspection`（巡检）、`maintenance`（维护）、`hotfix`（热修）。开卡或 `PATCH /api/cards/:id` 时写 `changes.work_nature`，英文键或中文标签都可以，服务端统一存成键，读取时回显 `work_nature` 和中文的 `work_nature_label`。
+每张卡有一个「工作性质」标签，取值五种：`development`（开发）、`config`（配置）、`inspection`（巡检）、`maintenance`（维护）、`hotfix`（热修）。英文键或中文标签都可以，服务端统一存成键，读取时回显 `work_nature` 和中文的 `work_nature_label`。
+
+**写入位置按请求类型分开，两种不能混用：**
+
+- **新建** `POST /api/cards`：`work_nature` 写在**请求体顶层**，和其他卡片字段并列。
+
+  ```json
+  {
+    "kind": "work",
+    "work_key": "hashi/settings/fc-api",
+    "project": "Hashi",
+    "topic_id": "主题卡ID",
+    "title": "…",
+    "work_nature": "maintenance"
+  }
+  ```
+
+- **修改** `PATCH /api/cards/:id`：写在 `changes` 里，并带上最新的 `expected_revision`。
+
+  ```json
+  { "expected_revision": 3, "changes": { "work_nature": "hotfix" } }
+  ```
+
+新建时把它塞进 `changes` 会被拒（`400 unknown_field: changes`），卡也开不出来。
 
 不写就不报错，按 `development` 处理；库里没有该字段的历史卡片读取时同样视为开发，不会被回填或批量改写。按类别筛选用 `GET /api/cards?work_nature=maintenance`（CLI：`find --work-nature maintenance`），匹配的是字段本身，与标题有没有【维护】前缀无关。
 

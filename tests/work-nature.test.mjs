@@ -1,7 +1,25 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "./helpers.mjs";
+import { readFileSync } from "node:fs";
+import path from "node:path";
+import { fixture, root } from "./helpers.mjs";
 import { DEFAULT_WORK_NATURE, WORK_NATURE_KEYS } from "../shared/contract.mjs";
+
+// The LAN guide is what agents copy, so its examples are executed rather than
+// proof-read: a fenced json block that the guide presents must be a payload the
+// endpoint named beside it actually accepts.
+const guideBlocks = () => {
+  const guide = readFileSync(
+    path.join(root, "public", "AGENT_INSTRUCTIONS.md"),
+    "utf8",
+  );
+  const section = (guide.split("## 工作性质（work_nature）")[1] || "").split(
+    "\n## ",
+  )[0];
+  return [...section.matchAll(/```json\n([\s\S]*?)```/g)].map((m) =>
+    JSON.parse(m[1]),
+  );
+};
 
 const LABELS = {
   development: "开发",
@@ -159,6 +177,77 @@ test("an older client that never sends the field keeps working", async (t) => {
   const omitted = await create(f, "nature/no-field");
   assert.equal(omitted.status, 200);
   assert.equal(omitted.body.card.work_nature, "development");
+});
+
+test("create takes work_nature at the top level, update takes it under changes", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  // The two endpoints carry the field differently. Nesting it on create is the
+  // mistake the LAN guide used to teach, and it must fail loudly rather than
+  // create a card that silently lost its nature.
+  const nested = await f.call("/api/cards", {
+    method: "POST",
+    body: await f.work("nature/nested", {
+      changes: { work_nature: "maintenance" },
+    }),
+  });
+  assert.equal(nested.status, 400);
+  assert.equal(nested.body.error.code, "unknown_field");
+
+  const created = await f.call("/api/cards", {
+    method: "POST",
+    body: await f.work("nature/top-level", { work_nature: "maintenance" }),
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.equal(created.body.card.work_nature, "maintenance");
+
+  // The update endpoint is the mirror image: the field belongs inside changes.
+  const flat = await f.call(`/api/cards/${created.body.card.id}`, {
+    method: "PATCH",
+    body: {
+      expected_revision: created.body.card.revision,
+      work_nature: "hotfix",
+    },
+  });
+  assert.equal(flat.status, 400);
+  assert.equal(flat.body.error.code, "unknown_field");
+});
+
+test("the LAN guide's own examples are accepted by the endpoints they name", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const blocks = guideBlocks();
+  assert.equal(blocks.length, 2, "the guide shows one create and one update");
+
+  // Create: the documented payload, with only the topic placeholder filled in
+  // with a real topic of the same project.
+  const topic = await f.call("/api/cards", {
+    method: "POST",
+    body: {
+      kind: "topic",
+      work_key: "topic/hashi/guide-example",
+      project: "Hashi",
+      title: "Hashi 指南示例主题",
+    },
+  });
+  assert.equal(topic.status, 200, JSON.stringify(topic.body));
+  const createBody = { ...blocks[0], topic_id: topic.body.card.id };
+  const created = await f.call("/api/cards", {
+    method: "POST",
+    body: createBody,
+  });
+  assert.equal(created.status, 200, JSON.stringify(created.body));
+  assert.equal(created.body.card.work_nature, "maintenance");
+  assert.equal(created.body.card.work_nature_label, "维护");
+
+  // Update: the documented patch payload, with the revision actually read.
+  const patched = await f.call(`/api/cards/${created.body.card.id}`, {
+    method: "PATCH",
+    body: { ...blocks[1], expected_revision: created.body.card.revision },
+  });
+  assert.equal(patched.status, 200, JSON.stringify(patched.body));
+  assert.equal(patched.body.card.work_nature, "hotfix");
+  assert.equal(patched.body.card.work_nature_label, "热修");
 });
 
 test("the label changes no stage, gate, round budget or comment behaviour", async (t) => {

@@ -182,12 +182,30 @@ development task from configuration, inspection, maintenance or a hotfix
 without parsing the title prefix. The five values are `development` (开发),
 `config` (配置), `inspection` (巡检), `maintenance` (维护) and `hotfix` (热修).
 
-Set it when creating or updating a card; the English key and the Chinese label
-are both accepted, and the server stores the key:
+The English key and the Chinese label are both accepted and the server stores
+the key, but creating and updating take the field in different places. On
+`POST /api/cards` it sits at the top level with the other card fields:
+
+```json
+{
+  "kind": "work",
+  "work_key": "hashi/settings/fc-api",
+  "project": "Hashi",
+  "topic_id": "TOPIC_ID",
+  "title": "…",
+  "work_nature": "maintenance"
+}
+```
+
+On `PATCH /api/cards/:id` it goes inside `changes`, next to the revision you
+read:
 
 ```json
 { "expected_revision": 3, "changes": { "work_nature": "maintenance" } }
 ```
+
+A create that nests it under `changes` is refused with `400 unknown_field:
+changes`; only the update endpoint uses that envelope.
 
 Reads return both `work_nature` and the Chinese `work_nature_label`. Omitting the
 field is not an error: the card is development work. Cards written before the

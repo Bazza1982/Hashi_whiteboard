@@ -83,8 +83,13 @@ exact duplicate check.
 
 `work_nature` labels what kind of work a card reports: `development` (开发),
 `config` (配置), `inspection` (巡检), `maintenance` (维护) or `hotfix` (热修).
-Send either the key or the Chinese label on create or `PATCH`; the stored value
-is the key and every read adds the Chinese `work_nature_label`. Omitting it is
+Send either the key or the Chinese label, but send it in the right place:
+`POST /api/cards` takes it at the top level beside `title` and `project`
+(`{"kind":"work","work_key":"…","project":"…","topic_id":"…","title":"…","work_nature":"maintenance"}`),
+while `PATCH /api/cards/:id` takes it inside `changes` next to
+`expected_revision` (`{"expected_revision":3,"changes":{"work_nature":"hotfix"}}`).
+A create that wraps it in `changes` is rejected as `unknown_field`. The stored
+value is the key and every read adds the Chinese `work_nature_label`. Omitting it is
 not an error and means `development`; cards written before the field existed are
 read the same way and are never rewritten in bulk, so a client that never sends
 the field keeps working unchanged. Filter with `work_nature=maintenance`, which
