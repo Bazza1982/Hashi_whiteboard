@@ -12,6 +12,9 @@ import {
   position,
   CARD_FIELDS,
   WORKFLOW_FIELDS,
+  coerceWorkNature,
+  readWorkNature,
+  workNatureLabel,
 } from "../shared/contract.mjs";
 import { newCardPosition } from "../shared/layout.mjs";
 import { relationOf, validateConnection } from "../shared/relations.mjs";
@@ -230,7 +233,18 @@ export class BoardStore {
   }
   /** Add derived stage display fields without rewriting the stored card. */
   decorateCard(card, workflow) {
-    if (!card || card.kind !== "work") return card;
+    if (!card) return card;
+    // Work nature is resolved on every read, so a card stored before the field
+    // existed answers with the default instead of a hole, and no migration is
+    // needed. It applies to every card kind: the label describes the work a
+    // card reports, and a note or a topic can report work too.
+    const nature = readWorkNature(card.work_nature);
+    const withNature = {
+      ...card,
+      work_nature: nature,
+      work_nature_label: workNatureLabel(nature),
+    };
+    if (card.kind !== "work") return withNature;
     const index = stageIndex(workflow.stages);
     const key =
       card.stage && index.has(card.stage)
@@ -246,7 +260,7 @@ export class BoardStore {
     const unlimited = isUnlimitedRounds(maxRounds);
     const own = this.roundBudget(card.max_rounds);
     return {
-      ...card,
+      ...withNature,
       stage: key,
       stage_label: stage?.label || key,
       stage_label_en: stage?.label_en || "",
@@ -831,6 +845,7 @@ export class BoardStore {
     project = "",
     kind = "",
     status = "",
+    work_nature = "",
     work_key = "",
     topic_id = "",
     instance = "",
@@ -839,6 +854,9 @@ export class BoardStore {
     limit = 50,
     offset = 0,
   } = {}) {
+    // A filter the board cannot answer is refused instead of quietly matching
+    // everything: a typo in `work_nature` must not look like "no such work".
+    const natureFilter = coerceWorkNature(work_nature);
     const boundedLimit = Math.max(
       1,
       Math.min(200, Number.isInteger(limit) ? limit : 50),
@@ -858,6 +876,10 @@ export class BoardStore {
         if (project && c.project !== project) return false;
         if (kind && c.kind !== kind) return false;
         if (status && c.status !== status) return false;
+        // Matched on the stored meaning, never on the title, so a card whose
+        // title carries no 【配置】-style prefix is still found.
+        if (natureFilter && readWorkNature(c.work_nature) !== natureFilter)
+          return false;
         if (work_key && c.work_key !== work_key) return false;
         const cardTopic = topics.get(c.id) || "";
         if (topic_id && cardTopic !== topic_id) return false;
@@ -906,6 +928,8 @@ export class BoardStore {
           topic_id: topics.get(c.id) || null,
           title: c.title,
           status: c.status,
+          work_nature: c.work_nature,
+          work_nature_label: c.work_nature_label,
           stage: c.stage,
           stage_label: c.stage_label,
           stage_category: c.stage_category,

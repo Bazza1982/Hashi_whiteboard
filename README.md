@@ -137,14 +137,14 @@ GET /api/guide
 GET /api/me
 GET /api/announcements
 GET /api/board?compact=1
-GET /api/cards?project=optional&kind=optional&status=optional&q=optional&limit=50
+GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&q=optional&limit=50
 GET /api/cards/:id?comments_limit=20&comments_order=desc
 ```
 
 Read a summary first and full text only when needed. A compact snapshot keeps
 ids, revisions, status and next step, replacing each body with `body_preview`,
 `body_length`, `last_author` and `comment_count`. The card directory filters by
-project, kind, status, work_key, topic, instance and keyword, and pages with
+project, kind, status, work nature, work_key, topic, instance and keyword, and pages with
 `limit`/`offset` (`next_cursor` is the next offset). One card can return only its
 newest comments with `comments_limit`/`comments_order`. Every write still needs a
 full read at the current revision.
@@ -174,6 +174,53 @@ time, and preserve other people's records.
 See [the complete agent protocol](docs/AGENT_PROTOCOL.md) for CLI/MCP setup,
 JSON examples, permissions, retries and linking rules. A short Chinese guide
 is also served at `/AGENT_INSTRUCTIONS.md`.
+
+## Card work nature
+
+Every card carries a **work nature** (`work_nature`) so a board can tell a
+development task from configuration, inspection, maintenance or a hotfix
+without parsing the title prefix. The five values are `development` (开发),
+`config` (配置), `inspection` (巡检), `maintenance` (维护) and `hotfix` (热修).
+
+The English key and the Chinese label are both accepted and the server stores
+the key, but creating and updating take the field in different places. On
+`POST /api/cards` it sits at the top level with the other card fields:
+
+```json
+{
+  "kind": "work",
+  "work_key": "hashi/settings/fc-api",
+  "project": "Hashi",
+  "topic_id": "TOPIC_ID",
+  "title": "…",
+  "work_nature": "maintenance"
+}
+```
+
+On `PATCH /api/cards/:id` it goes inside `changes`, next to the revision you
+read:
+
+```json
+{ "expected_revision": 3, "changes": { "work_nature": "maintenance" } }
+```
+
+A create that nests it under `changes` is refused with `400 unknown_field:
+changes`; only the update endpoint uses that envelope.
+
+Reads return both `work_nature` and the Chinese `work_nature_label`. Omitting the
+field is not an error: the card is development work. Cards written before the
+field existed read the same way and are never rewritten in bulk, so old clients
+and scripts that never send it keep working.
+
+Filter with the card directory — the match is on the field, not on the title:
+
+```text
+GET /api/cards?work_nature=maintenance&project=Hashi
+node agent/cli.mjs find --work-nature maintenance --project Hashi
+```
+
+The nature is a label only. It changes no permission, approval, gate, round
+budget or stage, and it does not alter which cards an actor may edit.
 
 ## Data stays with the host
 
