@@ -60,6 +60,38 @@
 
 这个字段只是标签：它不改变谁能读写，不新增审批、门禁或轮次预算，也不改变阶段定义。旧客户端不传它照常可用。
 
+## FAQ / 踩坑库（announcement_kind）
+
+顶部公告区现在分成两个并列分区，**公告**放长期公共规则，**FAQ / 踩坑库**放一次性的排障经验（例如 `runtime_integrity_failed` 部署漏验、`gh-agent` 替代裸 `gh`）。两者都是 `kind:"note"` 的便签，靠 `announcement_kind` 区分：
+
+- `announcement`（默认）：公告区。没有这个字段的旧便签一律算公告，升级不会改动任何已有条目。
+- `faq`：FAQ / 踩坑库，只在 FAQ 分区出现，不会挤进公告区。
+
+它只对 `announcement:true` 的便签有意义；非公告便签上的值会被丢弃。取值可写英文键或中文标签（`公告`、`FAQ / 踩坑`），服务端统一存键，读取时回显 `announcement_kind` 与 `announcement_kind_label`。写错返回 `400 invalid_announcement_kind`，不会静默替换。
+
+新增一条踩坑记录（`POST /api/cards`，`announcement_kind` 写在请求体顶层）：
+
+```json
+{
+  "kind": "note",
+  "title": "部署后 runtime_integrity_failed",
+  "project": "general",
+  "announcement": true,
+  "announcement_kind": "faq",
+  "body": "现象：部署后调用报 runtime_integrity_failed。原因：先换了函数没重启 Core。处置：先 /hashideploy 准备，再 /reboot。"
+}
+```
+
+把已有公告改归到踩坑库，写在 `changes` 里：
+
+```json
+{ "expected_revision": 3, "changes": { "announcement_kind": "faq" } }
+```
+
+检索：`GET /api/faqs?q=runtime_integrity_failed`（可加 `&project=`），按标题、正文、项目做大小写不敏感的纯文本子串匹配，返回 `{faqs,total}`，最新在前；`q` 为空返回整个库。`GET /api/board` 的 `faqs` 字段是同一份数据，`announcements` 只含公告，互不混入。`GET /api/announcements` 行为不变（老客户端不受影响）。
+
+归档的条目自动离开 FAQ 库，恢复后回来。写入口就是普通便签的创建/编辑/归档，没有第二套接口；权限、轮次、阶段一概不变。
+
 ## 工作流阶段与两种模式
 
 - **`strict`（严格模式，默认）**：阶段流转受阶段图、人类放行、轮次预算与熔断约束；被拒的移动什么都不改。

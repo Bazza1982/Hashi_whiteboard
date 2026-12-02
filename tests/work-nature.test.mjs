@@ -16,7 +16,10 @@ const guideBlocks = () => {
   const section = (guide.split("## 工作性质（work_nature）")[1] || "").split(
     "\n## ",
   )[0];
-  return [...section.matchAll(/```json\n([\s\S]*?)```/g)].map((m) =>
+  // The guide is checked out with CRLF on Windows, so the fence must accept
+  // "\r\n". Without it this proof-read silently finds zero examples and stops
+  // guarding the documentation it exists to guard.
+  return [...section.matchAll(/```json\r?\n([\s\S]*?)```/g)].map((m) =>
     JSON.parse(m[1]),
   );
 };

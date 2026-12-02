@@ -268,6 +268,54 @@ small {
   padding: 4px 8px;
   font-size: 11px;
 }
+/* Two sections of the notice bar stay side by side and never merge: the
+   announcement rules and the searchable FAQ / lessons-learned library. */
+.notice-tabs {
+  display: flex;
+  gap: 4px;
+  margin-bottom: 6px;
+}
+.notice-tabs button {
+  padding: 3px 10px;
+  font-size: 12px;
+  border-radius: 999px;
+  background: transparent;
+  border: 1px solid transparent;
+  color: #86714b;
+}
+.notice-tabs button small {
+  margin-left: 2px;
+  font-size: 10px;
+  opacity: 0.75;
+}
+.notice-tabs button.active {
+  background: #f6ecd2;
+  border-color: #d9c290;
+  color: #5d4413;
+  font-weight: 600;
+}
+.faq-search {
+  flex: 1 1 260px;
+  min-width: 160px;
+  max-width: 360px;
+  padding: 6px 10px;
+  font-size: 12px;
+  border: 1px solid #eadbb5;
+  border-radius: 8px;
+  background: #fffefa;
+}
+.faq-tag {
+  display: inline-block;
+  margin-right: 4px;
+  padding: 0 4px;
+  font-style: normal;
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  border-radius: 4px;
+  background: #e7eef6;
+  color: #35506b;
+}
 .announcement-list {
   display: flex;
   gap: 10px;
@@ -1100,9 +1148,16 @@ small {
     display: flex;
     justify-content: space-between;
     align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
   }
   .announcements-heading h2 {
     margin: 0;
+  }
+  .faq-search {
+    flex: none;
+    width: 100%;
+    max-width: none;
   }
   .announcement-entry {
     flex-basis: 100%;
