@@ -141,6 +141,7 @@ export const CARD_FIELDS = [
   "asset_id",
   "announcement",
   "announcement_kind",
+  "faq_source_id",
   ...WORKFLOW_FIELDS,
 ];
 const CONTENT_FIELDS = CARD_FIELDS.filter(
@@ -288,6 +289,20 @@ export function cardContent(input, existing = null) {
       );
       if (noticeKind && out.announcement === true)
         out.announcement_kind = noticeKind;
+      continue;
+    }
+    if (key === "faq_source_id") {
+      // Provenance, not a section: it names the card an imported FAQ entry was
+      // copied from, so a re-run of the migration recognises its own work even
+      // after the entry was archived or its body was rewritten. Only notes can
+      // carry it, and it survives leaving the notice bar so a card taken off
+      // the bar is not silently re-imported on the next run.
+      const source = text(
+        input.faq_source_id ?? existing?.faq_source_id ?? "",
+        "faq_source_id",
+        120,
+      );
+      if (source && kind === "note") out.faq_source_id = source;
       continue;
     }
     const fallback =

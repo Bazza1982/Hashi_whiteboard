@@ -338,3 +338,105 @@ test("the migration imports the work cards of the transitional topic and never c
   });
   assert.equal((await f.call("/api/faqs")).body.total, 2);
 });
+
+// Round 2 P1: the mapping from a work card to the entry imported from it must
+// not depend on things a reader can change. Archiving the entry takes it out of
+// the live library, and the body is editable, so neither can be the source of
+// truth; the note stores the source id instead.
+const seedImport = async (f) => {
+  const topic = (
+    await f.call("/api/cards", {
+      method: "POST",
+      body: {
+        kind: "topic",
+        work_key: "topic/whiteboard/faq-lessons-learned",
+        title: "过渡 FAQ 专题",
+        project: "general",
+      },
+    })
+  ).body.card;
+  const work = (
+    await f.call("/api/cards", {
+      method: "POST",
+      body: {
+        kind: "work",
+        work_key: "hashi/faq/repro-one",
+        title: "[FAQ] 部署漏验",
+        project: "general",
+        topic_id: topic.id,
+        body: "报错 runtime_integrity_failed：先升级了函数却没重启 Core。",
+      },
+    })
+  ).body.card;
+  const script = path.join(root, "scripts", "migrate-faq-topic.mjs");
+  const env = {
+    ...process.env,
+    WHITEBOARD_URL: f.url,
+    WHITEBOARD_API_KEY: ADMIN,
+  };
+  const migrate = () =>
+    run(process.execPath, [script, `--topic=${topic.id}`, "--apply"], { env });
+  await migrate();
+  const [entry] = (await f.call("/api/faqs")).body.faqs;
+  assert.ok(entry, "the first run imports the work card");
+  assert.equal(entry.faq_source_id, work.id);
+  return { work, entry, migrate };
+};
+
+const importedNotes = async (f, workId) =>
+  (await f.call("/api/board?archived=true")).body.cards.filter(
+    (c) => c.kind === "note" && c.faq_source_id === workId,
+  );
+
+test("an archived import stays archived on a re-run and restoring it leaves one entry", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { work, entry, migrate } = await seedImport(f);
+
+  const archived = await f.call(`/api/cards/${entry.id}/archive`, {
+    method: "POST",
+    body: { expected_revision: entry.revision, archived: true },
+  });
+  assert.equal(archived.status, 200);
+  assert.equal((await f.call("/api/faqs")).body.total, 0);
+
+  // Re-running the migration must not resurrect the entry the team archived.
+  await migrate();
+  assert.equal((await f.call("/api/faqs")).body.total, 0);
+  const notes = await importedNotes(f, work.id);
+  assert.equal(notes.length, 1);
+  assert.equal(notes[0].id, entry.id);
+  assert.ok(notes[0].archived_at);
+
+  // Restoring it leaves exactly one entry, the same one.
+  const reread = (await f.call(`/api/cards/${entry.id}`)).body.card;
+  await f.call(`/api/cards/${entry.id}/archive`, {
+    method: "POST",
+    body: { expected_revision: reread.revision, archived: false },
+  });
+  assert.deepEqual(
+    (await f.call("/api/faqs")).body.faqs.map((c) => c.id),
+    [entry.id],
+  );
+});
+
+test("a re-run keeps the import's identity and edited body after the marker is gone", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const { work, entry, migrate } = await seedImport(f);
+
+  // A human rewrite drops the provenance line: that is their edit to keep.
+  const edited = "改写后的正文：这套流程现在只保留处置步骤，不再贴原文出处。";
+  const patched = await f.call(`/api/cards/${entry.id}`, {
+    method: "PATCH",
+    body: { expected_revision: entry.revision, changes: { body: edited } },
+  });
+  assert.equal(patched.status, 200);
+
+  await migrate();
+  const faqs = (await f.call("/api/faqs")).body.faqs;
+  assert.equal(faqs.length, 1);
+  assert.equal(faqs[0].id, entry.id);
+  assert.equal(faqs[0].body, edited);
+  assert.equal((await importedNotes(f, work.id)).length, 1);
+});
