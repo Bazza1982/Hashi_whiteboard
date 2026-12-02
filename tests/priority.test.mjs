@@ -167,3 +167,60 @@ test("one order for every reader: P0, P1, P2, P3, unset", () => {
     ["P0", "P1", "P2", "P3"],
   );
 });
+
+// Arranging a topic reads the same order the sidebar does. Before this, tidy
+// sorted purely by state, so a P3 already running was placed above a P0 that
+// had not started — the canvas contradicted the list right beside it.
+test("arranging a topic puts priority above state and keeps state as the tie-break", async (t) => {
+  const f = await fixture({ accessMode: "lan" });
+  t.after(() => f.close());
+  const make = async (key, extra) =>
+    (
+      await f.call("/api/cards", {
+        method: "POST",
+        body: await f.work(key, { project: "acceptance", ...extra }),
+      })
+    ).body.card;
+  const urgent = await make("priority/tidy-urgent", {
+    title: "Urgent not started",
+    priority: "p0",
+    status: "planned",
+  });
+  const runningLow = await make("priority/tidy-running-low", {
+    title: "Lower priority already running",
+    priority: "p3",
+    status: "in_progress",
+  });
+  // Equal priority: the state order the arrangement always had is kept.
+  const samePlanned = await make("priority/tidy-same-planned", {
+    title: "Same priority planned",
+    priority: "p1",
+    status: "planned",
+  });
+  const sameRunning = await make("priority/tidy-same-running", {
+    title: "Same priority running",
+    priority: "p1",
+    status: "in_progress",
+  });
+  const snapshot = (await f.call("/api/board")).body;
+  const measurements = snapshot.cards.map((c) => ({
+    id: c.id,
+    width: 292,
+    height: c.kind === "topic" ? 220 : 520,
+  }));
+  const response = await f.call("/api/layout/tidy", {
+    method: "POST",
+    body: { expected_revision: snapshot.revision, measurements },
+  });
+  assert.equal(response.status, 200, JSON.stringify(response.body));
+  const after = (await f.call("/api/board")).body;
+  const at = (id) => after.cards.find((c) => c.id === id).position;
+  assert.ok(
+    at(urgent.id).y < at(runningLow.id).y,
+    "a planned P0 sits above a running P3",
+  );
+  assert.ok(
+    at(sameRunning.id).y < at(samePlanned.id).y,
+    "equal priority still orders by state",
+  );
+});

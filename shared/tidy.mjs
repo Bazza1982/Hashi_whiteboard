@@ -1,10 +1,16 @@
 // Project/topic adapter for the existing private Workbench Canvas planner.
 import { computeTidyLayoutPlan } from "./canvas/canvas_layout.js";
+import { priorityRank } from "./contract.mjs";
 import { PROJECT_LANES } from "./layout.mjs";
 import { relationOf } from "./relations.mjs";
 
 const statusRank = { blocked: 0, in_progress: 1, planned: 2, done: 3 };
+// Arranging a topic follows the same order the board and the sidebar show:
+// urgency first, then state, then recency. Reusing the contract's rank is what
+// keeps a tidy from putting a blocked P3 above a P0 that has not started —
+// cards at the same priority keep the state and time order they always had.
 const sortCards = (a, b) =>
+  priorityRank(a.priority) - priorityRank(b.priority) ||
   (statusRank[a.status] ?? 2) - (statusRank[b.status] ?? 2) ||
   Date.parse(b.updated_at) - Date.parse(a.updated_at) ||
   a.id.localeCompare(b.id);
