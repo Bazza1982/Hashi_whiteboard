@@ -58,7 +58,17 @@ export default memo(function BoardCard({ data, selected }) {
         <Handle id="topic-out" type="source" position={Position.Bottom} />
       )}
       <div className="card-eyebrow">
-        <span>
+        {/* Structured priority, so nobody has to parse 【P0】 out of a title.
+            An unset card renders nothing at all. */}
+        {card.priority && (
+          <span
+            className={`priority-badge ${card.priority}`}
+            data-priority={card.priority}
+          >
+            {card.priority.toUpperCase()}
+          </span>
+        )}
+        <span className="eyebrow-kind">
           {card.kind === "topic"
             ? "主题入口"
             : card.kind === "work"

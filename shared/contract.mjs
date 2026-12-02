@@ -77,6 +77,52 @@ export function readWorkNature(value) {
     return DEFAULT_WORK_NATURE;
   }
 }
+// Card priority is a label on the same footing as work nature: four stable
+// ASCII keys plus empty for "not set". It carries no permission, gate, round
+// budget or approval of its own — it only says how urgent the work is, so a
+// reader never has to parse a 【P0】 prefix out of a title.
+export const PRIORITIES = [
+  { key: "p0", label: "P0" },
+  { key: "p1", label: "P1" },
+  { key: "p2", label: "P2" },
+  { key: "p3", label: "P3" },
+];
+export const PRIORITY_KEYS = PRIORITIES.map((item) => item.key);
+// One order for every reader: P0 first, then P1, P2, P3, then cards that never
+// set one. Kept beside the keys so the board, the list and the badge cannot
+// rank the same card differently.
+export const PRIORITY_RANK = { p0: 0, p1: 1, p2: 2, p3: 3 };
+export function priorityRank(value) {
+  const key = readPriority(value);
+  return key ? PRIORITY_RANK[key] : PRIORITY_KEYS.length;
+}
+export function coercePriority(value, name = "priority") {
+  if (value === undefined || value === null) return "";
+  fail(
+    typeof value === "string",
+    "invalid_priority",
+    `${name} must be a string: ${PRIORITY_KEYS.join(", ")} or empty.`,
+  );
+  const raw = value.trim().toLowerCase();
+  if (!raw) return "";
+  fail(
+    PRIORITY_KEYS.includes(raw),
+    "invalid_priority",
+    `${name} must be one of ${PRIORITY_KEYS.join(", ")} (P0–P3) or empty to clear it.`,
+    400,
+    { allowed: PRIORITY_KEYS },
+  );
+  return raw;
+}
+// Reading stays tolerant for the same reason work nature is: a hand-edited or
+// older document must not become unreadable because of one field.
+export function readPriority(value) {
+  try {
+    return coercePriority(value);
+  } catch {
+    return "";
+  }
+}
 // Announcement-bar notes split into two sections that never mix: long-lived
 // public notices, and the FAQ / lessons-learned library. The card type is
 // already `kind` (note/work/topic/image), so the classification lives in its
@@ -131,6 +177,7 @@ export const CARD_FIELDS = [
   "project",
   "status",
   "work_nature",
+  "priority",
   "next_step",
   "blocker",
   "repository",
@@ -268,6 +315,14 @@ export function cardContent(input, existing = null) {
         input.work_nature ?? existing?.work_nature ?? "",
       );
       if (nature) out.work_nature = nature;
+      continue;
+    }
+    if (key === "priority") {
+      // Empty is a real value here — the card carries no priority — so the key
+      // is always written, unlike work nature where an untouched card keeps no
+      // field at all. A bad value is refused instead of silently becoming
+      // "unset", because that would look like someone had cleared it.
+      out.priority = coercePriority(input.priority ?? existing?.priority ?? "");
       continue;
     }
     if (key === "announcement") {
@@ -496,6 +551,12 @@ export const GUIDE = {
     usage:
       "work_nature records what kind of work a card reports: development, config, inspection, maintenance or hotfix. Send the key or its Chinese label (开发/配置/巡检/维护/热修); it is stored as the key and read back with work_nature_label. Omitting it means development and is not an error. Cards written before the field existed read as development and are never rewritten in bulk. It is a label only: it changes no permission, approval, gate, round budget or stage. Filter with GET /api/cards?work_nature=maintenance; the filter matches the stored meaning, so a card whose title has no prefix is still found.",
   },
+  priority: {
+    values: PRIORITIES,
+    empty: "not set",
+    usage:
+      "priority records how urgent a card is: p0, p1, p2, p3, or empty for not set. It is a label only — it changes no permission, gate, approval, round budget or stage, and P0 is not an authority, it is a queue position. Send it top-level on POST /api/cards and in changes.priority on PATCH; an empty string clears it. Cards written before the field existed read as empty and are never rewritten in bulk. Filter with GET /api/cards?priority=p0; readers sort P0 > P1 > P2 > P3 > unset.",
+  },
   announcement_kind: {
     values: ANNOUNCEMENT_KINDS.map((item) => ({
       key: item.key,
@@ -519,7 +580,7 @@ export const GUIDE = {
     self: "GET /api/me",
     snapshot: "GET /api/board?project=optional&compact=1",
     directory:
-      "GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&work_key=optional&q=optional&limit=50&offset=0",
+      "GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&priority=optional&work_key=optional&q=optional&limit=50&offset=0",
     announcements: "GET /api/announcements",
     faqs: "GET /api/faqs?q=optional&project=optional",
     workflow: "GET /api/workflow?project=optional",
