@@ -1444,6 +1444,12 @@ export class BoardStore {
         : {}),
       revision: card.revision + 1,
     });
+    // A card that is not on the notice bar cannot keep a section. Dropping the
+    // key here matters because the merge spreads the stored card first: merely
+    // omitting it from the patch would write the old "faq" back, and an old
+    // client that republishes with only announcement:true would land its entry
+    // in the FAQ library instead of the bar.
+    if (next.announcement !== true) delete next.announcement_kind;
     this.save("card", next);
     const chosen = plan;
     // One event per real stage move; an edit that leaves the stage in place

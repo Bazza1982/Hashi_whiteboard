@@ -1,6 +1,11 @@
 import test from "node:test";
 import assert from "node:assert/strict";
-import { fixture } from "./helpers.mjs";
+import { execFile } from "node:child_process";
+import path from "node:path";
+import { promisify } from "node:util";
+import { ADMIN, fixture, root } from "./helpers.mjs";
+
+const run = promisify(execFile);
 
 const notice = (fixtureCall, extra = {}) =>
   fixtureCall.call("/api/cards", {
@@ -203,4 +208,133 @@ test("the FAQ section is behind the same identity check as the board", async (t)
     ).status,
     200,
   );
+});
+
+test("a card that leaves the bar drops its section, so an old client republishes it to the bar", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const faq = (
+    await notice(f, { title: "会下架的 FAQ", announcement_kind: "faq" })
+  ).body.card;
+  assert.equal(faq.announcement_kind, "faq");
+  assert.equal((await f.call("/api/faqs")).body.total, 1);
+
+  // Take it off the bar. The stored section must go with it, not just be
+  // hidden from the read projection.
+  const off = await f.call(`/api/cards/${faq.id}`, {
+    method: "PATCH",
+    body: { expected_revision: faq.revision, changes: { announcement: false } },
+  });
+  assert.equal(off.status, 200);
+  assert.equal((await f.call("/api/faqs")).body.total, 0);
+
+  // An old client knows nothing about sections: it republishes by sending only
+  // announcement:true. The entry has to land in the bar, not back in the FAQ
+  // library it was just removed from.
+  const fresh = (await f.call(`/api/cards/${faq.id}`)).body.card;
+  const back = await f.call(`/api/cards/${faq.id}`, {
+    method: "PATCH",
+    body: {
+      expected_revision: fresh.revision,
+      changes: { announcement: true },
+    },
+  });
+  assert.equal(back.status, 200);
+  assert.equal(back.body.card.announcement_kind, "announcement");
+  assert.deepEqual(
+    (await f.call("/api/announcements")).body.announcements.map((c) => c.id),
+    [faq.id],
+  );
+  assert.equal((await f.call("/api/faqs")).body.total, 0);
+});
+
+test("the migration imports the work cards of the transitional topic and never copies them twice", async (t) => {
+  const f = await fixture();
+  t.after(() => f.close());
+  const topic = (
+    await f.call("/api/cards", {
+      method: "POST",
+      body: {
+        kind: "topic",
+        work_key: "topic/whiteboard/faq-lessons-learned",
+        title: "过渡 FAQ 专题",
+        project: "general",
+      },
+    })
+  ).body.card;
+  // The real first batch is four work cards, not notes: the migration has to
+  // carry their content over while leaving the cards themselves alone.
+  const works = [];
+  for (const [i, keyword] of [
+    ["runtime_integrity_failed", "部署漏验"],
+    ["persist_failed", "凭据硬链接"],
+  ].entries()) {
+    works.push(
+      (
+        await f.call("/api/cards", {
+          method: "POST",
+          body: {
+            kind: "work",
+            work_key: `hashi/faq/first-batch-${i}`,
+            title: `[FAQ] ${keyword[1]}`,
+            project: "general",
+            topic_id: topic.id,
+            body: `报错 ${keyword[0]}：${keyword[1]}的真实处置。`,
+          },
+        })
+      ).body.card,
+    );
+  }
+
+  const script = path.join(root, "scripts", "migrate-faq-topic.mjs");
+  const env = {
+    ...process.env,
+    WHITEBOARD_URL: f.url,
+    WHITEBOARD_API_KEY: ADMIN,
+  };
+  const dry = await run(process.execPath, [script, `--topic=${topic.id}`], {
+    env,
+  });
+  assert.match(dry.stdout, /2 card\(s\) to import/);
+  assert.equal((await f.call("/api/faqs")).body.total, 0);
+
+  const first = await run(
+    process.execPath,
+    [script, `--topic=${topic.id}`, "--apply"],
+    { env },
+  );
+  assert.match(first.stdout, /imported/);
+
+  const faqs = (await f.call("/api/faqs")).body.faqs;
+  assert.equal(faqs.length, 2);
+  // Content search comes from the imported body, and the provenance names the
+  // card it came from.
+  assert.equal(
+    (await f.call("/api/faqs?q=runtime_integrity_failed")).body.total,
+    1,
+  );
+  for (const w of works)
+    assert.ok(faqs.some((x) => String(x.body).includes(w.id)));
+
+  // The work cards are untouched: same kind, same revision, same place.
+  const board = (await f.call("/api/board")).body;
+  for (const w of works) {
+    const now = board.cards.find((c) => c.id === w.id);
+    assert.equal(now.kind, "work");
+    assert.equal(now.revision, w.revision);
+    assert.ok(
+      board.edges.some(
+        (e) =>
+          e.relation === "contains" &&
+          e.source === topic.id &&
+          e.target === w.id,
+      ),
+    );
+  }
+
+  // A second run recognises its own work instead of importing copies.
+  await run(process.execPath, [script, `--topic=${topic.id}`, "--apply"], {
+    env,
+  });
+  assert.equal((await f.call("/api/faqs")).body.total, 2);
 });
