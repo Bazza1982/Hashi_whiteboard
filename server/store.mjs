@@ -15,6 +15,8 @@ import {
   coerceWorkNature,
   readWorkNature,
   workNatureLabel,
+  coercePriority,
+  readPriority,
   announcementKindLabel,
   readAnnouncementKind,
 } from "../shared/contract.mjs";
@@ -248,6 +250,9 @@ export class BoardStore {
       ...card,
       work_nature: nature,
       work_nature_label: workNatureLabel(nature),
+      // Resolved on read for the same reason: a card stored before the field
+      // existed answers "" instead of a hole, and no migration is needed.
+      priority: readPriority(card.priority),
       announcement_kind: noticeKind,
       announcement_kind_label: announcementKindLabel(noticeKind),
     };
@@ -853,6 +858,7 @@ export class BoardStore {
     kind = "",
     status = "",
     work_nature = "",
+    priority = "",
     work_key = "",
     topic_id = "",
     instance = "",
@@ -864,6 +870,9 @@ export class BoardStore {
     // A filter the board cannot answer is refused instead of quietly matching
     // everything: a typo in `work_nature` must not look like "no such work".
     const natureFilter = coerceWorkNature(work_nature);
+    // Same rule for priority: an unanswerable filter is refused, because a typo
+    // must not read as "nothing is urgent".
+    const priorityFilter = coercePriority(priority);
     const boundedLimit = Math.max(
       1,
       Math.min(200, Number.isInteger(limit) ? limit : 50),
@@ -886,6 +895,11 @@ export class BoardStore {
         // Matched on the stored meaning, never on the title, so a card whose
         // title carries no 【配置】-style prefix is still found.
         if (natureFilter && readWorkNature(c.work_nature) !== natureFilter)
+          return false;
+        // Matched through the same tolerant reader the badge uses, so a stored
+        // value the board no longer recognises filters as "unset" instead of
+        // disappearing from every view.
+        if (priorityFilter && readPriority(c.priority) !== priorityFilter)
           return false;
         if (work_key && c.work_key !== work_key) return false;
         const cardTopic = topics.get(c.id) || "";
@@ -937,6 +951,7 @@ export class BoardStore {
           status: c.status,
           work_nature: c.work_nature,
           work_nature_label: c.work_nature_label,
+          priority: c.priority,
           stage: c.stage,
           stage_label: c.stage_label,
           stage_category: c.stage_category,

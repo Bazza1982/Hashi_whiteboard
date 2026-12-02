@@ -1,5 +1,10 @@
 import { request } from "./client.mjs";
-import { CARD_FIELDS, STATUSES, MERGE_STATUSES } from "../shared/contract.mjs";
+import {
+  CARD_FIELDS,
+  STATUSES,
+  MERGE_STATUSES,
+  PRIORITY_KEYS,
+} from "../shared/contract.mjs";
 
 const str = { type: "string" },
   revision = { type: "integer", minimum: 1 };
@@ -10,9 +15,11 @@ const fields = Object.fromEntries(
       ? { enum: STATUSES }
       : k === "merge_status"
         ? { enum: MERGE_STATUSES }
-        : k === "announcement"
-          ? { type: "boolean" }
-          : str,
+        : k === "priority"
+          ? { enum: ["", ...PRIORITY_KEYS] }
+          : k === "announcement"
+            ? { type: "boolean" }
+            : str,
   ]),
 );
 const schema = (properties, required = []) => ({

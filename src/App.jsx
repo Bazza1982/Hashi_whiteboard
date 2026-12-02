@@ -17,7 +17,7 @@ import {
   MarkerType,
 } from "@xyflow/react";
 import BoardCard, { statusLabels, mergeLabels } from "./BoardCard.jsx";
-import { CARD_FIELDS } from "../shared/contract.mjs";
+import { CARD_FIELDS, PRIORITIES, priorityRank } from "../shared/contract.mjs";
 import { PROJECT_LANES, LANE_WIDTH } from "../shared/layout.mjs";
 import ProjectHeader from "./ProjectHeader.jsx";
 import {
@@ -51,6 +51,7 @@ const blank = {
   body: "",
   project: "general",
   status: "planned",
+  priority: "",
   next_step: "",
   blocker: "",
   repository: "",
@@ -300,6 +301,7 @@ function Board({ actor, access, onSignIn, onLogout }) {
     [noticeTab, setNoticeTab] = useState("announcement"),
     [faqQuery, setFaqQuery] = useState(""),
     [faqResults, setFaqResults] = useState(null),
+    [priorityFilter, setPriorityFilter] = useState(""),
     [archived, setArchived] = useState(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -433,6 +435,7 @@ function Board({ actor, access, onSignIn, onLogout }) {
         !c.announcement &&
         (archived || !c.archived_at) &&
         (!project || c.project === project) &&
+        (!priorityFilter || (c.priority || "") === priorityFilter) &&
         (!query ||
           (searchMatchIds
             ? searchMatchIds.has(c.id)
@@ -452,6 +455,10 @@ function Board({ actor, access, onSignIn, onLogout }) {
       return (
         rank(a.project) - rank(b.project) ||
         a.project.localeCompare(b.project) ||
+        // Urgency first, then state: a P0 waiting to start outranks a P3 that
+        // is running. The rank comes from the contract, so the canvas, the
+        // sidebar list and the priority filter cannot order a board differently.
+        priorityRank(a.priority) - priorityRank(b.priority) ||
         state[a.status] - state[b.status] ||
         Date.parse(b.updated_at) - Date.parse(a.updated_at)
       );
@@ -882,6 +889,18 @@ function Board({ actor, access, onSignIn, onLogout }) {
             <option value="">所有项目</option>
             {[...new Set(board.cards.map((c) => c.project))].sort().map((p) => (
               <option key={p}>{p}</option>
+            ))}
+          </select>
+          <select
+            aria-label="筛选优先级"
+            value={priorityFilter}
+            onChange={(e) => setPriorityFilter(e.target.value)}
+          >
+            <option value="">所有优先级</option>
+            {PRIORITIES.map((p) => (
+              <option key={p.key} value={p.key}>
+                {p.label}
+              </option>
             ))}
           </select>
           <label className="check">
@@ -1729,6 +1748,16 @@ function Inspector({
               onChange={change("project")}
               required
             />
+            <Field label="优先级">
+              <select value={form.priority || ""} onChange={change("priority")}>
+                <option value="">未设</option>
+                {PRIORITIES.map((p) => (
+                  <option key={p.key} value={p.key}>
+                    {p.label}
+                  </option>
+                ))}
+              </select>
+            </Field>
             {base.kind === "note" && (
               <label className="check">
                 <input
