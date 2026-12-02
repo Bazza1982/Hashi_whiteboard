@@ -15,6 +15,8 @@ import {
   coerceWorkNature,
   readWorkNature,
   workNatureLabel,
+  announcementKindLabel,
+  readAnnouncementKind,
 } from "../shared/contract.mjs";
 import { newCardPosition } from "../shared/layout.mjs";
 import { relationOf, validateConnection } from "../shared/relations.mjs";
@@ -239,10 +241,15 @@ export class BoardStore {
     // needed. It applies to every card kind: the label describes the work a
     // card reports, and a note or a topic can report work too.
     const nature = readWorkNature(card.work_nature);
+    // Same idea for the notice bar: an unclassified note is a plain
+    // announcement, so readers never see a missing section.
+    const noticeKind = readAnnouncementKind(card.announcement_kind);
     const withNature = {
       ...card,
       work_nature: nature,
       work_nature_label: workNatureLabel(nature),
+      announcement_kind: noticeKind,
+      announcement_kind_label: announcementKindLabel(noticeKind),
     };
     if (card.kind !== "work") return withNature;
     const index = stageIndex(workflow.stages);
@@ -952,6 +959,11 @@ export class BoardStore {
           next_step: c.next_step,
           blocker: c.blocker,
           announcement: Boolean(c.announcement),
+          // Only notice entries carry a section, and the label is presentation
+          // (the bar reads it from the snapshot). Keeping both off every work
+          // card matters: the directory page has a hard byte budget, and two
+          // fields on a thousand cards would spend it on nothing.
+          ...(c.announcement ? { announcement_kind: c.announcement_kind } : {}),
           archived_at: c.archived_at,
           updated_at: c.updated_at,
           updated_by: c.updated_by,
@@ -975,15 +987,46 @@ export class BoardStore {
       cards: page,
     };
   }
+  // The two sections of the notice bar. A note with no stored classification
+  // reads as "announcement", so the bar that existed before this feature keeps
+  // exactly the same members; FAQ entries never leak into it.
   announcements() {
-    return this.list("card")
-      .filter(
-        (c) => c.kind === "note" && c.announcement === true && !c.archived_at,
-      )
-      .sort(
-        (a, b) =>
-          b.updated_at.localeCompare(a.updated_at) || a.id.localeCompare(b.id),
-      );
+    return this.noticeEntries().filter(
+      (c) => readAnnouncementKind(c.announcement_kind) !== "faq",
+    );
+  }
+  faqs({ q = "", project = "" } = {}) {
+    const needle = String(q || "")
+      .trim()
+      .toLowerCase();
+    return this.noticeEntries()
+      .filter((c) => readAnnouncementKind(c.announcement_kind) === "faq")
+      .filter((c) => !project || c.project === project)
+      .filter((c) => {
+        // Search is deliberately plain substring matching over title, body and
+        // project: an error keyword like runtime_integrity_failed must hit the
+        // entry that mentions it, with no index to drift out of date.
+        if (!needle) return true;
+        return [c.title, c.body, c.project]
+          .filter(Boolean)
+          .some((value) => String(value).toLowerCase().includes(needle));
+      });
+  }
+  noticeEntries() {
+    return (
+      this.list("card")
+        .filter(
+          (c) => c.kind === "note" && c.announcement === true && !c.archived_at,
+        )
+        // Decorated on read so the section travels with the entry instead of
+        // making each reader re-derive the default from a missing field.
+        .map((c) => this.decorateCard(c, this.workflow(c.project)))
+        .sort(
+          (a, b) =>
+            b.updated_at.localeCompare(a.updated_at) ||
+            a.id.localeCompare(b.id),
+        )
+    );
   }
   snapshot({ project = "", archived = false, compact = false } = {}) {
     const cards = this.list("card").filter(
@@ -1007,6 +1050,9 @@ export class BoardStore {
           }
         : workflow,
       announcements: this.announcements(),
+      // The FAQ section travels with the board so an agent can search the
+      // lessons-learned library from one snapshot instead of paging notes.
+      faqs: this.faqs(),
       cards: cards.map((row) => {
         // Each card is projected through its own project's definition, so the
         // board and the card detail cannot disagree about stage or budget.
@@ -1398,6 +1444,12 @@ export class BoardStore {
         : {}),
       revision: card.revision + 1,
     });
+    // A card that is not on the notice bar cannot keep a section. Dropping the
+    // key here matters because the merge spreads the stored card first: merely
+    // omitting it from the patch would write the old "faq" back, and an old
+    // client that republishes with only announcement:true would land its entry
+    // in the FAQ library instead of the bar.
+    if (next.announcement !== true) delete next.announcement_kind;
     this.save("card", next);
     const chosen = plan;
     // One event per real stage move; an edit that leaves the stage in place

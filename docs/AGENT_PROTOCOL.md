@@ -32,6 +32,24 @@ or archive an outdated notice using the normal archive operation. Ownership,
 LAN editing and idempotency rules are unchanged. Notices are context, never
 execution authority.
 
+### FAQ / lessons learned
+
+The top bar has two sections fed by the same note records: announcements for
+standing rules, and `faq` for troubleshooting experience. A note with
+`announcement:true` and `announcement_kind:"faq"` belongs to the FAQ library and
+never appears in the announcements list; a note with no stored value reads as
+`announcement`, so existing notices are untouched by the upgrade. Send the key
+or its Chinese label (`公告`, `FAQ / 踩坑`); it is stored as the key and read
+back with `announcement_kind_label`. Only announcement notes carry a section.
+Search with `GET /api/faqs?q=runtime_integrity_failed` (optional `&project=`),
+which matches title, body and project as case-insensitive substrings and returns
+`{faqs,total}` newest first; `snapshot.faqs` carries the same list, and
+`GET /api/announcements` keeps its previous behaviour. When writing an entry,
+paste the error text first, then the confirmed cause and the steps that fixed
+it, so the next agent can find it by keyword. Ownership, revisions, archive and
+idempotency work exactly as for any other note; the section is a label, not a
+permission, gate or budget.
+
 ## Reading the board efficiently
 
 A shared board can hold hundreds of cards with long histories. Read a summary

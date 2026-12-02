@@ -77,6 +77,54 @@ export function readWorkNature(value) {
     return DEFAULT_WORK_NATURE;
   }
 }
+// Announcement-bar notes split into two sections that never mix: long-lived
+// public notices, and the FAQ / lessons-learned library. The card type is
+// already `kind` (note/work/topic/image), so the classification lives in its
+// own field. Notes that predate the field read as "announcement", which is why
+// the existing bar keeps its exact contents after the upgrade.
+export const ANNOUNCEMENT_KINDS = [
+  { key: "announcement", label: "公告", label_en: "announcement" },
+  { key: "faq", label: "FAQ / 踩坑", label_en: "faq" },
+];
+export const ANNOUNCEMENT_KIND_KEYS = ANNOUNCEMENT_KINDS.map(
+  (item) => item.key,
+);
+export const DEFAULT_ANNOUNCEMENT_KIND = "announcement";
+export function announcementKindLabel(key) {
+  return ANNOUNCEMENT_KINDS.find((item) => item.key === key)?.label || "";
+}
+export function coerceAnnouncementKind(value, name = "announcement_kind") {
+  if (value === undefined || value === null) return "";
+  fail(
+    typeof value === "string",
+    "invalid_announcement_kind",
+    `${name} must be a string: ${ANNOUNCEMENT_KIND_KEYS.join(", ")} or the matching Chinese label.`,
+  );
+  const raw = value.trim();
+  if (!raw) return "";
+  const lower = raw.toLowerCase();
+  if (ANNOUNCEMENT_KIND_KEYS.includes(lower)) return lower;
+  const byLabel = ANNOUNCEMENT_KINDS.find(
+    (item) => item.label === raw || item.label_en === lower,
+  );
+  fail(
+    Boolean(byLabel),
+    "invalid_announcement_kind",
+    `${name} must be one of ${ANNOUNCEMENT_KIND_KEYS.join(", ")} (公告, FAQ / 踩坑).`,
+    400,
+    { allowed: ANNOUNCEMENT_KIND_KEYS },
+  );
+  return byLabel.key;
+}
+// Same tolerance as work nature: an older document or an unknown stored value
+// reads as a plain announcement instead of becoming unreadable.
+export function readAnnouncementKind(value) {
+  try {
+    return coerceAnnouncementKind(value) || DEFAULT_ANNOUNCEMENT_KIND;
+  } catch {
+    return DEFAULT_ANNOUNCEMENT_KIND;
+  }
+}
 export const CARD_FIELDS = [
   "title",
   "body",
@@ -92,6 +140,8 @@ export const CARD_FIELDS = [
   "merge_status",
   "asset_id",
   "announcement",
+  "announcement_kind",
+  "faq_source_id",
   ...WORKFLOW_FIELDS,
 ];
 const CONTENT_FIELDS = CARD_FIELDS.filter(
@@ -228,6 +278,31 @@ export function cardContent(input, existing = null) {
         "invalid_announcement",
         "announcement must be a boolean; only note cards can be announcements.",
       );
+      continue;
+    }
+    if (key === "announcement_kind") {
+      // Only notes that actually sit in the notice bar carry a section. A
+      // stored value on a card that is not an announcement is dropped, so a
+      // card cannot claim to be FAQ while staying off the bar.
+      const noticeKind = coerceAnnouncementKind(
+        input.announcement_kind ?? existing?.announcement_kind ?? "",
+      );
+      if (noticeKind && out.announcement === true)
+        out.announcement_kind = noticeKind;
+      continue;
+    }
+    if (key === "faq_source_id") {
+      // Provenance, not a section: it names the card an imported FAQ entry was
+      // copied from, so a re-run of the migration recognises its own work even
+      // after the entry was archived or its body was rewritten. Only notes can
+      // carry it, and it survives leaving the notice bar so a card taken off
+      // the bar is not silently re-imported on the next run.
+      const source = text(
+        input.faq_source_id ?? existing?.faq_source_id ?? "",
+        "faq_source_id",
+        120,
+      );
+      if (source && kind === "note") out.faq_source_id = source;
       continue;
     }
     const fallback =
@@ -421,6 +496,16 @@ export const GUIDE = {
     usage:
       "work_nature records what kind of work a card reports: development, config, inspection, maintenance or hotfix. Send the key or its Chinese label (开发/配置/巡检/维护/热修); it is stored as the key and read back with work_nature_label. Omitting it means development and is not an error. Cards written before the field existed read as development and are never rewritten in bulk. It is a label only: it changes no permission, approval, gate, round budget or stage. Filter with GET /api/cards?work_nature=maintenance; the filter matches the stored meaning, so a card whose title has no prefix is still found.",
   },
+  announcement_kind: {
+    values: ANNOUNCEMENT_KINDS.map((item) => ({
+      key: item.key,
+      label: item.label,
+      label_en: item.label_en,
+    })),
+    default: DEFAULT_ANNOUNCEMENT_KIND,
+    usage:
+      "announcement_kind splits the notice bar into two sections: announcement (long-lived public rules) and faq (lessons learned / troubleshooting). It only applies to note cards with announcement:true, and is dropped from any card that is not an announcement. Omitting it reads as announcement, so every note promoted before this field existed stays exactly where it was, with no rewrite. Read GET /api/faqs?q=keyword to search only the FAQ section, or GET /api/board and use the faqs array; the announcements array stays announcement-only.",
+  },
   merge_status: {
     not_applicable: "Not a PR task",
     not_opened: "No PR yet",
@@ -436,6 +521,7 @@ export const GUIDE = {
     directory:
       "GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&work_key=optional&q=optional&limit=50&offset=0",
     announcements: "GET /api/announcements",
+    faqs: "GET /api/faqs?q=optional&project=optional",
     workflow: "GET /api/workflow?project=optional",
     workflow_update:
       "PUT /api/workflow {expected_version,mode?,stages?,max_rounds?,initial?,project?,reset?} (the human owner, or the shared LAN identity on a LAN board already running flexible mode)",

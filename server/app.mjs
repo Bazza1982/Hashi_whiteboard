@@ -238,6 +238,16 @@ export function createApp({
   app.get("/api/announcements", (_req, res) =>
     res.json({ announcements: store.announcements() }),
   );
+  // The FAQ section of the notice bar, searchable by keyword. `q` matches the
+  // title, body and project of an entry; an empty `q` returns the whole
+  // library, newest first, exactly like the announcements list.
+  app.get("/api/faqs", (req, res) => {
+    const faqs = store.faqs({
+      q: String(req.query.q || ""),
+      project: String(req.query.project || ""),
+    });
+    res.json({ faqs, total: faqs.length });
+  });
   app.get("/api/board", (req, res) =>
     res.json(
       store.snapshot({

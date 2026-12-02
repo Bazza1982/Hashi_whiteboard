@@ -60,6 +60,7 @@ const blank = {
   merge_status: "not_applicable",
   asset_id: "",
   announcement: false,
+  announcement_kind: "announcement",
 };
 const fieldValue = (card, key) =>
   // The round budget field edits the card's own override, so it must show the
@@ -296,6 +297,9 @@ function Board({ actor, access, onSignIn, onLogout }) {
     [selected, setSelected] = useState(null),
     [project, setProject] = useState(""),
     [query, setQuery] = useState(""),
+    [noticeTab, setNoticeTab] = useState("announcement"),
+    [faqQuery, setFaqQuery] = useState(""),
+    [faqResults, setFaqResults] = useState(null),
     [archived, setArchived] = useState(false);
   const [error, setError] = useState(""),
     [busy, setBusy] = useState(false),
@@ -377,6 +381,24 @@ function Board({ actor, access, onSignIn, onLogout }) {
       cancelled = true;
     };
   }, [query, archived, project, board.revision]);
+  useEffect(() => {
+    const trimmed = faqQuery.trim();
+    if (!trimmed) {
+      setFaqResults(null);
+      return;
+    }
+    let cancelled = false;
+    api(`/api/faqs?q=${encodeURIComponent(trimmed)}`)
+      .then((res) => {
+        if (!cancelled) setFaqResults(res.faqs || []);
+      })
+      .catch(() => {
+        if (!cancelled) setFaqResults([]);
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [faqQuery, board.revision]);
   useEffect(() => {
     const source = new EventSource("/api/events");
     source.addEventListener("change", (event) => {
@@ -680,9 +702,26 @@ function Board({ actor, access, onSignIn, onLogout }) {
         }),
       ).catch(() => {});
   };
-  const announcements = board.cards
-    .filter((c) => c.announcement && (archived || !c.archived_at))
+  // Two sections of the same bar. A note written before announcement_kind
+  // existed has no value and belongs to the announcements, never the FAQ.
+  const noticeCards = board.cards.filter(
+    (c) => c.announcement && (archived || !c.archived_at),
+  );
+  const announcements = noticeCards
+    .filter((c) => (c.announcement_kind || "announcement") !== "faq")
     .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  // The board arrives as a compact snapshot, so its bodies are already
+  // shortened previews. A keyword like runtime_integrity_failed may sit deep in
+  // an entry, so a non-empty search asks the server, which reads the stored
+  // body in full; an empty search just uses the snapshot it already has.
+  const faqNeedle = faqQuery.trim();
+  const faqs = noticeCards
+    .filter((c) => c.announcement_kind === "faq")
+    .sort((a, b) => b.updated_at.localeCompare(a.updated_at));
+  const searchedFaqs = faqNeedle
+    ? (faqResults || []).map((hit) => faqs.find((c) => c.id === hit.id) || hit)
+    : faqs;
+  const noticeEntries = noticeTab === "faq" ? searchedFaqs : announcements;
   const stats = board.cards.filter((c) => !c.archived_at && c.kind === "work");
   return (
     <div className="app-shell">
@@ -735,22 +774,56 @@ function Board({ actor, access, onSignIn, onLogout }) {
       </header>
       <section className="announcements-bar" aria-label="公告栏">
         <div className="announcements-heading">
-          <h2>
-            公告栏 <small>{announcements.length}</small>
-          </h2>
-          <button onClick={() => addCard("announcement")}>＋ 发布公告</button>
+          <div className="notice-tabs" role="tablist" aria-label="公告分区">
+            <button
+              role="tab"
+              aria-selected={noticeTab === "announcement"}
+              className={noticeTab === "announcement" ? "active" : ""}
+              onClick={() => setNoticeTab("announcement")}
+            >
+              公告 <small>{announcements.length}</small>
+            </button>
+            <button
+              role="tab"
+              aria-selected={noticeTab === "faq"}
+              className={noticeTab === "faq" ? "active" : ""}
+              onClick={() => setNoticeTab("faq")}
+            >
+              FAQ / 踩坑库 <small>{faqs.length}</small>
+            </button>
+          </div>
+          <button
+            onClick={() =>
+              addCard(noticeTab === "faq" ? "faq" : "announcement")
+            }
+          >
+            {noticeTab === "faq" ? "＋ 新增 FAQ" : "＋ 发布公告"}
+          </button>
         </div>
-        {announcements.length ? (
+        {noticeTab === "faq" && (
+          <input
+            className="faq-search"
+            type="search"
+            value={faqQuery}
+            onChange={(e) => setFaqQuery(e.target.value)}
+            placeholder="搜索报错关键词、标题或正文，例如 runtime_integrity_failed"
+            aria-label="搜索 FAQ / 踩坑库"
+          />
+        )}
+        {noticeEntries.length ? (
           <div className="announcement-list">
-            {announcements.map((c) => (
+            {noticeEntries.map((c) => (
               <button
                 key={c.id}
                 className={`announcement-entry ${selected === c.id ? "active" : ""}`}
-                aria-label={`查看公告：${c.title}`}
+                aria-label={`${noticeTab === "faq" ? "查看 FAQ" : "查看公告"}：${c.title}`}
                 onClick={() => selectCard(c.id)}
               >
                 <strong>
                   {c.archived_at ? "已撤下 · " : ""}
+                  {noticeTab === "faq" ? (
+                    <em className="faq-tag">FAQ</em>
+                  ) : null}
                   {c.title}
                 </strong>
                 <span>
@@ -765,7 +838,11 @@ function Board({ actor, access, onSignIn, onLogout }) {
           </div>
         ) : (
           <p className="announcements-empty">
-            暂无公告。公共提醒与共用信息放这里。
+            {noticeTab === "faq"
+              ? faqQuery.trim()
+                ? `没有匹配「${faqQuery.trim()}」的 FAQ 条目。换个关键词，或清空搜索。`
+                : "踩坑库还是空的。把反复踩到的报错与处置写进来，别人就不用再查一遍。"
+              : "暂无公告。公共提醒与共用信息放这里。"}
           </p>
         )}
       </section>
@@ -1094,7 +1171,7 @@ function Board({ actor, access, onSignIn, onLogout }) {
           />
         </Modal>
       )}
-      {["work", "note", "topic", "announcement"].includes(dialog) && (
+      {["work", "note", "topic", "announcement", "faq"].includes(dialog) && (
         <CreateDialog
           kind={dialog}
           project={project}
@@ -1266,14 +1343,16 @@ function Modal({ title, onClose, children }) {
   );
 }
 function CreateDialog({ kind, project, topics, onClose, onCreate }) {
+  // An FAQ entry is a note that lives in the FAQ section of the notice bar; it
+  // is not a card with a state machine, so it never joins the board.
+  const notice = kind === "announcement" || kind === "faq";
   const [form, setForm] = useState({
       ...blank,
-      kind: kind === "announcement" ? "note" : kind,
-      announcement: kind === "announcement",
+      kind: notice ? "note" : kind,
+      announcement: notice,
+      announcement_kind: kind === "faq" ? "faq" : "announcement",
       project:
-        project ||
-        (kind === "announcement" ? "general" : topics[0]?.project) ||
-        "general",
+        project || (notice ? "general" : topics[0]?.project) || "general",
       topic_id: "",
     }),
     [error, setError] = useState(""),
@@ -1285,11 +1364,13 @@ function CreateDialog({ kind, project, topics, onClose, onCreate }) {
       title={
         kind === "announcement"
           ? "发布公告"
-          : kind === "topic"
-            ? "添加主题"
-            : kind === "work"
-              ? "添加工作"
-              : "添加便签"
+          : kind === "faq"
+            ? "新增 FAQ / 踩坑条目"
+            : kind === "topic"
+              ? "添加主题"
+              : kind === "work"
+                ? "添加工作"
+                : "添加便签"
       }
       onClose={onClose}
     >
@@ -1323,7 +1404,7 @@ function CreateDialog({ kind, project, topics, onClose, onCreate }) {
           }
           required
         />
-        {kind === "announcement" && (
+        {notice && (
           <Field
             label="适用实例 / 对象"
             value={form.instance}
@@ -1331,7 +1412,14 @@ function CreateDialog({ kind, project, topics, onClose, onCreate }) {
             placeholder="例如 全体成员，或某个实例的 Agents"
           />
         )}
-        {kind !== "topic" && kind !== "announcement" && (
+        {notice && (
+          <p className="notice">
+            {kind === "faq"
+              ? "写法：先写会看到什么报错（原文粘贴），再写确认过的原因和处置步骤。关键词越具体，别人越搜得到。"
+              : "公告写长期有效的公共规则；一次性的排障经验请放进 FAQ / 踩坑库。"}
+          </p>
+        )}
+        {kind !== "topic" && !notice && (
           <Field label="所属主题">
             <select
               required={kind === "work"}
@@ -1390,7 +1478,9 @@ function CreateDialog({ kind, project, topics, onClose, onCreate }) {
             ? "正在添加…"
             : kind === "announcement"
               ? "发布到公告栏"
-              : "添加到白板"}
+              : kind === "faq"
+                ? "存进 FAQ / 踩坑库"
+                : "添加到白板"}
         </button>
       </form>
     </Modal>
@@ -1538,12 +1628,20 @@ function Inspector({
         <div>
           <span className="eyebrow">
             {base.announcement
-              ? "ANNOUNCEMENT"
+              ? base.announcement_kind === "faq"
+                ? "FAQ / LESSONS LEARNED"
+                : "ANNOUNCEMENT"
               : base.kind === "work"
                 ? "WORK CARD"
                 : "NOTE DETAILS"}
           </span>
-          <h2>{base.announcement ? "公告详情" : "卡片详情"}</h2>
+          <h2>
+            {base.announcement
+              ? base.announcement_kind === "faq"
+                ? "FAQ / 踩坑详情"
+                : "公告详情"
+              : "卡片详情"}
+          </h2>
         </div>
         <button aria-label="关闭详情" onClick={onClose}>
           ×
@@ -1642,6 +1740,17 @@ function Inspector({
                 />
                 显示在公告栏
               </label>
+            )}
+            {base.kind === "note" && form.announcement && (
+              <Field label="分区">
+                <select
+                  value={form.announcement_kind || "announcement"}
+                  onChange={change("announcement_kind")}
+                >
+                  <option value="announcement">公告（长期公共规则）</option>
+                  <option value="faq">FAQ / 踩坑库（排障经验）</option>
+                </select>
+              </Field>
             )}
             {form.announcement && (
               <Field
