@@ -37,6 +37,7 @@ They are not part of this open-source commitment.
 
 Contributions, reproducible bug reports and documentation improvements are
 welcome through the relevant project's GitHub Issues and pull requests.
+See [Contributing](CONTRIBUTING.md) for project-specific guidance.
 
 ## What it is useful for
 
