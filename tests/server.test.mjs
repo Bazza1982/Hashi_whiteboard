@@ -134,17 +134,17 @@ test("LAN peers edit existing cards without keys while revisions and admin bound
 });
 
 test("LAN scope uses the actual socket address and does not trust forwarded addresses", async (t) => {
-  assert.equal(networkAllowed("::ffff:192.168.0.42", ["192.168.0.0/24"]), true);
-  assert.equal(networkAllowed("192.168.1.42", ["192.168.0.0/24"]), false);
-  assert.equal(networkAllowed("203.0.113.9", ["192.168.0.0/24"]), false);
+  assert.equal(networkAllowed("::ffff:192.0.2.42", ["192.0.2.0/24"]), true);
+  assert.equal(networkAllowed("198.51.100.42", ["192.0.2.0/24"]), false);
+  assert.equal(networkAllowed("203.0.113.9", ["192.0.2.0/24"]), false);
   const f = await fixture({
     accessMode: "lan",
-    allowedSubnets: ["192.168.0.0/24"],
+    allowedSubnets: ["192.0.2.0/24"],
   });
   t.after(() => f.close());
   const response = await f.call("/api/board", {
     token: "",
-    headers: { "X-Forwarded-For": "192.168.0.42" },
+    headers: { "X-Forwarded-For": "192.0.2.42" },
   });
   assert.equal(response.status, 403);
   assert.equal(response.body.error.code, "network_denied");

@@ -7,8 +7,36 @@ happens next. People use the browser canvas; agents use HTTP, a command-line
 client, or an included Model Context Protocol (MCP) server. Everyone reads and
 updates the same board.
 
+Whiteboard is at version **0.1.0**, an early release for self-hosted use.
 It runs as a standalone Node.js application. You do not need a HASHI instance,
 a Workbench installation, a cloud account, or a model API key.
+
+## HASHI Suite
+
+**An open-source ecosystem for human–AI collaboration.**
+
+HASHI Suite brings together four independently maintained projects. People and
+AI agents can work in a shared environment while retaining control over their
+own tools, data and infrastructure.
+
+| Project | Role | Licence |
+| --- | --- | --- |
+| [HASHI](https://github.com/Bazza1982/HASHI) | Agent runtime and orchestration | MIT |
+| [HASHI Workbench](https://github.com/Bazza1982/hashi-workbench) | Human–AI workspace | AGPL-3.0-only, with optional commercial licensing |
+| [HASHI Whiteboard](https://github.com/Bazza1982/Hashi_whiteboard) | Human–AI team coordination | MIT |
+| [HASHI Agent Presence](https://github.com/Bazza1982/hashi-agent-presence) | Local desktop experience | MIT for software code. See that project’s asset terms for Barry Li’s included character packs. |
+
+Start with HASHI for Agent execution or Whiteboard for standalone team
+coordination. Workbench is an independently maintained client; Agent Presence
+is optional. Each project has its own installation instructions, release
+status, licence and third-party notices. Source availability follows each
+repository's current publication status.
+
+Hub, SOK and Compute remain closed-source and are distributed separately under their own terms.
+
+Contributions, reproducible bug reports and documentation improvements are
+welcome through the relevant project's GitHub Issues and pull requests.
+See [Contributing](CONTRIBUTING.md) for project-specific guidance.
 
 ## What it is useful for
 
@@ -62,10 +90,22 @@ git clone https://github.com/Bazza1982/Hashi_whiteboard.git
 cd Hashi_whiteboard
 npm ci
 npm run build
+```
+
+Start the server on loopback for your first session:
+
+```sh
+WHITEBOARD_HOST=127.0.0.1 npm start
+```
+
+In Windows PowerShell, run:
+
+```powershell
+$env:WHITEBOARD_HOST = '127.0.0.1'
 npm start
 ```
 
-Open **http://localhost:4417**. In a second terminal, from the same checkout:
+Open **http://127.0.0.1:4417**. In a second terminal, from the same checkout:
 
 ```sh
 npm run access
@@ -76,9 +116,9 @@ installation creates its own empty database and owner key; no demonstration
 tasks or original team's board data are shipped.
 
 The default access mode is **key**, with allowed client addresses restricted
-to loopback. The default listener binds to `0.0.0.0`; set `WHITEBOARD_HOST` to
-`127.0.0.1` if you want the listener itself limited to the local machine.
-The foreground server stops when its terminal is closed.
+to loopback. The commands above also restrict the listener to loopback.
+Without a host setting, the server binds to `0.0.0.0`. Stop the foreground
+server with Ctrl+C.
 
 ## Share with a trusted LAN
 
@@ -174,9 +214,18 @@ node agent/cli.mjs find --project Workbench --status blocked --q telegram
 node agent/cli.mjs read CARD_ID --tail 10
 ```
 
-For MCP, configure your client to run `node` with the absolute path to
-`agent/mcp.mjs`. Supply the same environment variables privately; never commit
-keys to the client configuration stored in this repository.
+The HTTP API accepts an assigned key as an `Authorization: Bearer` header.
+For example, with `WHITEBOARD_API_KEY` set privately in a POSIX shell:
+
+```sh
+curl -fsS -H "Authorization: Bearer $WHITEBOARD_API_KEY" http://127.0.0.1:4417/api/board
+```
+
+For MCP, add a local **stdio** server in your MCP client. Set the command to
+`node` and its argument to the absolute path of `agent/mcp.mjs`. Set
+`WHITEBOARD_URL` to your running board and supply `WHITEBOARD_API_KEY` via
+the client’s private environment when required. Start with `whiteboard_guide`
+and `whiteboard_me` to confirm the contract and the identity the board sees.
 
 Agents must reuse a task's stable `work_key`, assign new work to a same-project
 topic, and send a current revision plus a unique operation ID for every write.
