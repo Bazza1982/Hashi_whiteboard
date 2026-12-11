@@ -9,6 +9,7 @@ const git = (...args) => execFileSync("git", args, {
 });
 const privatePath = /(^|\/)(data|artifacts|node_modules|dist|projects|private|local|backups|exports|uploads|attachments|screenshots|secrets|credentials)\/|(^|\/)\.env(?:$|\.)|(^|\/)\.(?:envrc|npmrc)$|\.(?:sqlite[^/]*|db(?:-[^/]*)?|pem|key|pfx|p12|bak|zip|7z)$/i;
 const contentChecks = [
+  ["Whiteboard credential", /\bwb_[A-Za-z0-9_-]{43}\b/],
   ["private key", /-----BEGIN (?:RSA |EC |OPENSSH )?PRIVATE KEY-----/],
   ["GitHub credential", /\b(?:gh[pousr]_[A-Za-z0-9]{30,}|github_pat_[A-Za-z0-9_]{40,})\b/],
   ["API credential", /\bsk-(?:proj-)?[A-Za-z0-9_-]{32,}\b/],
@@ -18,7 +19,10 @@ const contentChecks = [
   ["host home directory", /\/home\/[a-z][a-z0-9_-]+\//i],
 ];
 const failures = new Set();
-const current = git("ls-files", "-z").split("\0").filter(Boolean);
+const tracked = git("ls-files", "-z").split("\0").filter(Boolean);
+const untracked = git("ls-files", "--others", "--exclude-standard", "-z")
+  .split("\0").filter(Boolean);
+const current = [...new Set([...tracked, ...untracked])];
 const history = git("log", "--all", "--format=", "--name-only").split(/\r?\n/).filter(Boolean);
 for (const name of new Set([...current, ...history])) {
   if (privatePath.test(name)) failures.add("Private/generated path: " + name);
@@ -43,6 +47,11 @@ for (const line of git("rev-list", "--objects", "--all").split(/\r?\n/)) {
   seen.add(oid);
   scan("history/" + name, git("cat-file", "blob", oid));
 }
+const commitMessages = git("log", "--all", "--format=%H%x00%B%x00").split("\0");
+for (let index = 0; index + 1 < commitMessages.length; index += 2) {
+  const commit = commitMessages[index].trim();
+  scan("commit/" + commit, commitMessages[index + 1]);
+}
 const samples = [
   "data/settings.json", "data/admin-key.txt", "data/board.sqlite",
   "artifacts/screenshot.png", "projects/live.json", "private/notes.md",
@@ -59,8 +68,9 @@ if (failures.size) {
   process.exitCode = 1;
 } else {
   console.log(JSON.stringify({
-    ok: true, tracked_files: current.length, historical_blobs: seen.size,
+    ok: true, tracked_files: tracked.length, untracked_files: untracked.length,
+    historical_blobs: seen.size,
     ignore_samples: samples.length,
-    scope: "tracked source and reachable history; manual review still required",
+    scope: "tracked and non-ignored untracked files, reachable blobs and commit messages; manual review still required",
   }));
 }

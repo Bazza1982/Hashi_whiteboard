@@ -10,6 +10,11 @@ own upstream licences and copyright notices.
 - Express 4.22.3: https://github.com/expressjs/express — copyright its contributors; MIT.
 - Vite and its React plugin: https://github.com/vitejs/vite — MIT.
 - Playwright: https://github.com/microsoft/playwright — Apache-2.0.
+- Prettier: https://github.com/prettier/prettier — MIT.
+
+The exact dependency versions and declared licences are listed in
+[package-lock.json](package-lock.json). A copy of the bundled UI notices is
+served at `/third-party-notices.txt`.
 
 Installed transitive dependencies retain the licence identifiers and notices
 provided by their packages; the application licence does not replace them.
