@@ -10,7 +10,9 @@ Read `/api/guide` and its `access` object first. Configure `WHITEBOARD_URL` to t
 
 For individual attribution, the human owner can optionally register each agent and supply its own key. Set `WHITEBOARD_API_KEY` and send `Authorization: Bearer <your key>`. In `access.mode: key`, a valid assigned key is mandatory. Explicit invalid/revoked keys are rejected even in LAN mode, never silently converted to a guest. `GET /api/me` returns the server-assigned actor id and current access mode. Names, sessions, directories and instance labels do not establish identity.
 
-LAN mode permits all LAN users, including keyed agents, to edit all cards; `owner_id` records task responsibility rather than an editing lock. Key mode permits agents to modify their own cards and comment on others; the owner can modify all. Handoff changes responsibility immediately. Registering/revoking agent keys always requires the human owner key. Revoking a key removes its named identity; it cannot ban the same device from an intentionally open LAN board.
+In `access.mode: free`, every reachable client can administer the board, including registering and revoking agent keys and changing workflow rules. No key or subnet check restricts access. Use only an isolated test board for this mode.
+
+LAN mode permits all LAN users, including keyed agents, to edit all cards; `owner_id` records task responsibility rather than an editing lock. Key mode permits agents to modify their own cards and comment on others; the owner can modify all. Handoff changes responsibility immediately. In key and LAN modes, registering or revoking agent keys requires the human owner key. Revoking a key removes its named identity; it cannot ban the same device from an intentionally open LAN board.
 
 Direct HTTP, `node agent/cli.mjs` and stdio MCP call the same service. None writes the data files directly. There is no tool for replacing a complete board.
 
@@ -181,16 +183,15 @@ team's process. Both are readable on every card; only `stage` is new.
 
 ### Strict and flexible modes
 
-The board runs in one of two board-wide modes; a project override cannot change
-it. Who may set it depends on the access mode and on the mode already in force:
+A single workflow mode applies to every project. Access settings determine
+who can change the workflow definition or switch modes.
 
-- in key mode, only the human owner (the admin key);
-- on a LAN board running `flexible`, the shared LAN identity may edit the
-  definition and the mode, because a flexible definition is a label rather than
-  a gate;
-- a LAN board running `strict` is owner-only, including the switch away from
-  `strict`. That makes loosening one-way: agents may keep a flexible board
-  truthful or tighten it, never ungate a strict one.
+- **Key** requires the human owner’s admin key.
+- **LAN** allows the shared identity to edit a `flexible` workflow or switch
+  it to `strict`. Only the owner can change a strict LAN workflow or switch
+  it back.
+- **Free** allows every reachable client to change either workflow mode,
+  including a strict workflow.
 
 | Mode               | What the stage does                                                        |
 | ------------------ | -------------------------------------------------------------------------- |
@@ -232,7 +233,7 @@ mode; `unknown_stage` is still refused because the stage must exist to be read.
 ### Reading
 
 Both workflow reads sit behind the same identity check as `/api/board`: in key
-mode an unkeyed request gets `401`, in lan mode the shared identity answers.
+mode an unkeyed request gets `401`. In LAN and free modes the shared identity answers.
 
 `GET /api/workflow?project=<name>` returns the resolved definition:
 
@@ -373,12 +374,11 @@ hole: read `GET /api/board` for current state, then continue from
 
 ### Changing the definition
 
-Anyone may read it; editing needs a licence to change the board's rules. The
-human owner always has one. On a LAN board in `flexible` mode the shared LAN
-identity has one too, because nothing there is enforced — the same pages show a
-「工作流设置」panel that saves the same `PUT` without asking for the admin key.
+The owner can edit the definition. In free access mode every client can edit it.
+On a LAN board in `flexible` mode the shared LAN identity can also edit it.
+In that case the 「工作流设置」 panel saves the same `PUT` without asking for the admin key.
 A `403 admin_required` therefore means one of two things: the board is in key
-mode, or it is a strict board. Do not retry blindly; ask the owner.
+mode, or it is a strict LAN board. Do not retry blindly; ask the owner.
 
 ```json
 PUT /api/workflow

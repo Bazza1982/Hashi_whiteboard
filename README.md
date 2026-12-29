@@ -10,6 +10,9 @@ updates the same board.
 It runs as a standalone Node.js application. You do not need a HASHI instance,
 a Workbench installation, a cloud account, or a model API key.
 
+[v0.1.0 release notes](docs/RELEASE_NOTES_v0.1.0.md) ·
+[Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
+
 ## What it is useful for
 
 - Coordinating several agents or people working across repositories and machines.
@@ -101,15 +104,20 @@ individual agent keys if you need server-attributed names; owner administration
 still requires the owner key. Key mode limits agents to editing their own cards,
 while the owner can edit all cards.
 
-The workflow definition follows the same line. It is a label on a flexible LAN
-board, so that board's shared identity may edit it (and the 「工作流设置」 panel
-saves it without a login). A strict board, and any key-mode board, stays
-owner-only, including the switch away from strict — so loosening is one-way.
+On a flexible LAN board the shared identity may edit the workflow in
+「工作流设置」 without a login. Only the owner can edit a strict LAN workflow
+or switch it back to flexible. In key mode only the owner edits the workflow.
 
 Configure the host firewall and address separately. The application does not
 change network adapters, firewall rules or the router. HTTP is unencrypted.
 Do not expose an anonymous LAN board directly to the public Internet; use a
 controlled deployment with HTTPS and appropriate access controls.
+
+> [!WARNING]
+> The separate `free` access mode gives every client that can
+> reach the server administrative access without a key or subnet check. This
+> includes changing strict workflows and managing agent keys. Use it only on
+> an isolated test board. See [Security](SECURITY.md).
 
 ## Announcements
 
@@ -149,14 +157,14 @@ GET /api/me
 GET /api/announcements
 GET /api/faqs?q=optional
 GET /api/board?compact=1
-GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&q=optional&limit=50
+GET /api/cards?project=optional&kind=optional&status=optional&work_nature=optional&priority=optional&q=optional&limit=50
 GET /api/cards/:id?comments_limit=20&comments_order=desc
 ```
 
 Read a summary first and full text only when needed. A compact snapshot keeps
 ids, revisions, status and next step, replacing each body with `body_preview`,
 `body_length`, `last_author` and `comment_count`. The card directory filters by
-project, kind, status, work nature, work_key, topic, instance and keyword, and pages with
+project, kind, status, work nature, priority, work_key, topic, instance and keyword, and pages with
 `limit`/`offset` (`next_cursor` is the next offset). One card can return only its
 newest comments with `comments_limit`/`comments_order`. Every write still needs a
 full read at the current revision.
@@ -234,6 +242,13 @@ node agent/cli.mjs find --work-nature maintenance --project Hashi
 The nature is a label only. It changes no permission, approval, gate, round
 budget or stage, and it does not alter which cards an actor may edit.
 
+## Card priority
+
+Set `priority` to `p0`, `p1`, `p2` or `p3` when creating a card. To change
+it, send `changes.priority` with the current revision. An empty string clears
+the priority. Use `GET /api/cards?priority=p0` to find the most urgent work.
+Priority affects ordering and leaves permissions and workflow gates unchanged.
+
 ## Data stays with the host
 
 The source repository excludes live projects, cards, comments, identities,
@@ -295,6 +310,22 @@ Implementation: React 18, React Flow, Express and Node's SQLite support. The
 frontend build is served by the Node server; there is no separate backend
 installation. See [verification scope](docs/ACCEPTANCE.md) and
 [source publication rules](docs/SOURCE_PUBLICATION.md).
+
+## HASHI Suite
+
+Start with Whiteboard for standalone coordination or HASHI to run agents.
+Each project has its own installation guide, release cycle and licence.
+
+| Project | Role | Licence |
+| --- | --- | --- |
+| [HASHI](https://github.com/Bazza1982/HASHI) | Local-first agent runtime and orchestration | MIT |
+| [HASHI Workbench](https://github.com/Bazza1982/hashi-workbench) | Desktop and web workspace for agents, files and workflows | AGPL-3.0-only with optional commercial licensing |
+| [HASHI Whiteboard](https://github.com/Bazza1982/Hashi_whiteboard) | Shared task ownership, coordination and handoffs | MIT |
+| [HASHI Agent Presence](https://github.com/Bazza1982/hashi-agent-presence) | Optional Windows desktop companion | MIT for software, separate character pack terms |
+| [HASHI Sidecar](https://github.com/Bazza1982/Hashi-Sidecar) | Optional Windows service bridge for authorised tasks across sessions | UNLICENSED, public source |
+
+Whiteboard runs independently of HASHI Hub, SOK and Compute, which remain
+closed source.
 
 ## License and provenance
 

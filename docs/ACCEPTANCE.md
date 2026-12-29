@@ -21,14 +21,17 @@ Run `npm test` to check:
   limits, and the optional unverified LAN display actor.
 - Host startup recovery and worker restart with persisted synthetic data.
 
+Focused tests also cover access modes, workflow transitions, FAQ search,
+work nature and priority filtering and ordering.
+
 ## Browser checks
 
-Build first, then run `npm run test:browser`. The four scripts use isolated
+Build first, then run `npm run test:browser`. The scripts use isolated
 headless browser contexts and cover editing, live updates, conflict drafts,
 images, drawing, topic membership, sparse links, automatic arrangement and undo.
 Announcement checks cover publishing, editing, withdrawal, restoration, live
 updates and desktop/mobile viewport discovery. Set `WHITEBOARD_TEST_STATIC_DIR`
-to test a candidate build without replacing the running service\'s static files.
+to test a candidate build without replacing the running service's static files.
 The LAN script needs an available local LAN IPv4 address. It checks this host's
 LAN origin; it does not prove access from another physical device.
 
