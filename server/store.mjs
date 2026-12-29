@@ -108,6 +108,8 @@ export class BoardStore {
       CREATE TABLE IF NOT EXISTS entities (id TEXT PRIMARY KEY, kind TEXT NOT NULL, work_key TEXT, document TEXT NOT NULL);
       CREATE UNIQUE INDEX IF NOT EXISTS unique_work ON entities(work_key) WHERE kind='card' AND work_key IS NOT NULL;
       CREATE INDEX IF NOT EXISTS entities_kind_idx ON entities(kind);
+      CREATE INDEX IF NOT EXISTS active_card_directory_idx ON entities(kind)
+        WHERE kind='card' AND coalesce(json_extract(document, '$.archived_at'), '') IN ('', 0);
       CREATE TABLE IF NOT EXISTS comments (id TEXT PRIMARY KEY, card_id TEXT NOT NULL, document TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS comments_card_idx ON comments(card_id);
       CREATE TABLE IF NOT EXISTS operations (actor_id TEXT NOT NULL, key TEXT NOT NULL, fingerprint TEXT NOT NULL, response TEXT NOT NULL, created_at TEXT NOT NULL, PRIMARY KEY(actor_id,key));
@@ -886,9 +888,20 @@ export class BoardStore {
       .toLowerCase();
     const topics = this._topicMap();
     const counts = this._commentCounts();
-    const matched = this.list("card")
+    // Skip archived documents before transferring and parsing their bodies.
+    // Older cards can have a missing or empty archive timestamp.
+    const cards = archived
+      ? this.list("card")
+      : this.db
+          .prepare(
+            `SELECT document FROM entities WHERE kind='card'
+             AND coalesce(json_extract(document, '$.archived_at'), '') IN ('', 0)
+             ORDER BY rowid`,
+          )
+          .all()
+          .map(decode);
+    const matched = cards
       .filter((c) => {
-        if (!archived && c.archived_at) return false;
         if (project && c.project !== project) return false;
         if (kind && c.kind !== kind) return false;
         if (status && c.status !== status) return false;
