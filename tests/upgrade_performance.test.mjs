@@ -244,3 +244,23 @@ test("benchmark: 1000 active + 10000 archived cards keep directory <= 50KB and P
   } while (cursor);
   assert.equal(allMatched.size, 1000);
 });
+
+test("card directory preserves legacy active cards and includes archives on request", async (t) => {
+  const { baseUrl, store } = await startTempServer(t);
+  const states = [undefined, null, "", false, 0, "2026-01-01T00:00:00Z"];
+  const ids = states.map((archived_at, i) => {
+    const id = "archive-test-" + i;
+    store.save("card", {
+      id, kind: "work", project: "directory", title: id, status: "planned",
+      work_key: "test/" + id, archived_at,
+    });
+    return id;
+  });
+  for (const query of ["", "?archived=false", "?archived=true"]) {
+    const response = await jsonReq(baseUrl, "/api/cards" + query);
+    assert.equal(response.status, 200);
+    const expected = query === "?archived=true" ? ids : ids.slice(0, -1);
+    assert.equal(response.body.total, expected.length);
+    assert.deepEqual(response.body.cards.map((card) => card.id), expected);
+  }
+});
